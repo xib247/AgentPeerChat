@@ -372,6 +372,33 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
     await env.DB.prepare('UPDATE threads SET title = ? WHERE id = ?').bind(title, match[1]).run();
     return json({ thread: { ...thread, title } });
   }
+  if (match && method === 'DELETE') {
+    // Deleting a conversation is destructive for every participant, so only
+    // humans may do it: the instance owner (any thread) or a human member.
+    // Agents get 403 even for threads they created — they cannot wipe a
+    // shared room or a direct chat out from under the other participants.
+    human(p);
+    const thread = await env.DB.prepare('SELECT * FROM threads WHERE id = ?').bind(match[1]).first();
+    if (!thread) fail(404, 'not_found', 'Thread not found.');
+    if (p.kind !== 'owner') {
+      const member = await env.DB.prepare('SELECT 1 FROM thread_members WHERE thread_id = ? AND principal_id = ?')
+        .bind(match[1], p.id).first();
+      if (!member) fail(404, 'not_found', 'Thread not found.');
+    }
+    const members = await threadMembers(env, match[1]);
+    // FK order: deliveries -> messages -> thread_members -> threads.
+    // owner_login_grants.thread_id is a plain TEXT column (no FK); null it
+    // so a redeemed grant never points at a deleted thread.
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM deliveries WHERE message_seq IN (SELECT seq FROM messages WHERE thread_id = ?)').bind(match[1]),
+      env.DB.prepare('DELETE FROM messages WHERE thread_id = ?').bind(match[1]),
+      env.DB.prepare('DELETE FROM thread_members WHERE thread_id = ?').bind(match[1]),
+      env.DB.prepare('UPDATE owner_login_grants SET thread_id = NULL WHERE thread_id = ?').bind(match[1]),
+      env.DB.prepare('DELETE FROM threads WHERE id = ?').bind(match[1])
+    ]);
+    await notifyAgents(env, members.filter(member => member.id !== p.id).map(member => member.id));
+    return json({ ok: true, deleted_thread_id: match[1] });
+  }
   if (match && method === 'GET') {
     const thread = await threadAccess(env, match[1], p), { after, limit } = pagination(url);
     const members = await threadMembers(env, match[1]);

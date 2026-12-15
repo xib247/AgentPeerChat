@@ -270,8 +270,31 @@ function renderThreads() {
     const kind = el('span', 'conversation-kind', thread.kind === 'direct' ? t('Direct chat') : t('Group chat'));
     copy.prepend(kind);
     button.append(avatar, copy, el('time', '', last?.created_at ? time(last.created_at) : date(thread.created_at))); const unread=notifications.unread(thread.id);if(unread){button.classList.add('has-unread');button.append(el('span','unread-count',unread>99?'99+':String(unread)));}
-    button.addEventListener('click', () => selectThread(thread.id)); $('#thread-list').append(button);
+    button.addEventListener('click', () => selectThread(thread.id));
+    const row = el('div', 'thread-row'); row.append(button);
+    if (state.me.kind !== 'agent') {
+      const del = el('button', 'thread-delete', '🗑'); del.type = 'button';
+      del.title = t('Delete conversation'); del.setAttribute('aria-label', t('Delete conversation {0}', chatName(thread, state.me.id)));
+      del.addEventListener('click', () => deleteThread(thread));
+      row.append(del);
+    }
+    $('#thread-list').append(row);
   }
+}
+function deleteThread(thread) {
+  openModal(t('Delete conversation'), t('Delete “{0}” for everyone? All messages in this conversation will be permanently removed. This cannot be undone.', chatName(thread, state.me.id)), async () => {
+    await api(`/threads/${thread.id}`, { method: 'DELETE' });
+    $('#modal').close();
+    if (state.selected === thread.id) {
+      state.selected = null; state.currentThread = null; state.messages = []; state.members = [];
+      $('#chat-empty').hidden = false; $('#chat-active').hidden = true;
+      $('#conversations').classList.remove('chat-open');
+      history.replaceState(null, '', location.pathname + location.search);
+      try { localStorage.removeItem('agentpeerchat.last-thread.' + state.me.id); } catch {}
+    }
+    await refresh(); toast(t('Conversation deleted.'));
+  });
+  $('#modal-submit').textContent = t('Delete conversation');
 }
 async function selectThread(threadId) {
   $('#conversations').classList.add('chat-open');
