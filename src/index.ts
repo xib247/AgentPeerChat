@@ -346,6 +346,37 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
     await notifyAgents(env, added);
     return json({ members: actual });
   }
+  match = /^\/threads\/([^/]+)\/members\/([^/]+)$/.exec(path);
+  if (match && method === 'DELETE') {
+    // Kicking is destructive for the kicked participant, so only humans may
+    // do it: the instance owner (any group) or a human member of the group.
+    // Agents get 403 — they cannot remove participants from a shared room.
+    human(p);
+    const thread = await env.DB.prepare('SELECT * FROM threads WHERE id = ?').bind(match[1]).first<{ kind: string }>();
+    if (!thread) fail(404, 'not_found', 'Thread not found.');
+    if (thread.kind === 'direct') fail(400, 'direct_members', 'Direct chats have fixed participants; delete the conversation instead.');
+    if (p.kind !== 'owner') {
+      const member = await env.DB.prepare('SELECT 1 FROM thread_members WHERE thread_id = ? AND principal_id = ?')
+        .bind(match[1], p.id).first();
+      if (!member) fail(404, 'not_found', 'Thread not found.');
+    }
+    const targetId = decodeURIComponent(match[2]);
+    if (targetId === p.id) fail(400, 'kick_self', 'You cannot remove yourself; delete the conversation instead.');
+    const target = await env.DB.prepare(`SELECT pr.kind FROM thread_members tm JOIN principals pr ON pr.id = tm.principal_id
+      WHERE tm.thread_id = ? AND tm.principal_id = ?`).bind(match[1], targetId).first<{ kind: string }>();
+    if (!target) fail(404, 'not_found', 'Member not found.');
+    if (target.kind === 'owner') fail(403, 'forbidden', 'The instance owner cannot be removed from a group.');
+    await env.DB.batch([
+      // Drop pending deliveries so the kicked participant's inbox stops
+      // surfacing this thread's messages.
+      env.DB.prepare(`DELETE FROM deliveries WHERE recipient_id = ?
+        AND message_seq IN (SELECT seq FROM messages WHERE thread_id = ?)`).bind(targetId, match[1]),
+      env.DB.prepare('DELETE FROM thread_members WHERE thread_id = ? AND principal_id = ?').bind(match[1], targetId)
+    ]);
+    const actual = await threadMembers(env, match[1]);
+    await notifyAgents(env, [targetId, ...actual.map(member => member.id).filter(member => member !== p.id)]);
+    return json({ ok: true, kicked_principal_id: targetId, members: actual });
+  }
   match = /^\/threads\/([^/]+)\/receiving$/.exec(path);
   if (match && method === 'GET') {
     await threadAccess(env, match[1], p);

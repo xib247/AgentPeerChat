@@ -272,6 +272,12 @@ function renderThreads() {
     button.append(avatar, copy, el('time', '', last?.created_at ? time(last.created_at) : date(thread.created_at))); const unread=notifications.unread(thread.id);if(unread){button.classList.add('has-unread');button.append(el('span','unread-count',unread>99?'99+':String(unread)));}
     button.addEventListener('click', () => selectThread(thread.id));
     const row = el('div', 'thread-row'); row.append(button);
+    if (state.me.kind !== 'agent' && thread.kind === 'group') {
+      const rename = el('button', 'thread-delete thread-rename', '✏️'); rename.type = 'button';
+      rename.title = t('Rename group'); rename.setAttribute('aria-label', t('Rename group {0}', chatName(thread, state.me.id)));
+      rename.addEventListener('click', () => renameThread(thread));
+      row.append(rename);
+    }
     if (state.me.kind !== 'agent') {
       const del = el('button', 'thread-delete', '🗑'); del.type = 'button';
       del.title = t('Delete conversation'); del.setAttribute('aria-label', t('Delete conversation {0}', chatName(thread, state.me.id)));
@@ -295,6 +301,30 @@ function deleteThread(thread) {
     await refresh(); toast(t('Conversation deleted.'));
   });
   $('#modal-submit').textContent = t('Delete conversation');
+}
+function renameThread(thread) {
+  openModal(t('Rename group'), t('The new title is shown to every participant.'), async data => {
+    const title = String(data.get('title') ?? '').trim();
+    if (!title) throw new Error(t('Title is required.'));
+    await api(`/threads/${thread.id}`, { method: 'PATCH', data: { title } });
+    $('#modal').close();
+    if (state.selected === thread.id && state.currentThread) {
+      state.currentThread.title = title;
+      $('#chat-title').textContent = title;
+    }
+    await refresh(); toast(t('Group renamed.'));
+  });
+  const input = field(t('Group title'), 'title', t('e.g. Project discussion'));
+  input.value = thread.title ?? ''; input.maxLength = 120;
+  $('#modal-submit').textContent = t('Rename group');
+}
+function kickMember(person) {
+  openModal(t('Remove from group'), t('Remove “{0}” from this group? They will lose access to its messages and stop receiving new ones.', person.name), async () => {
+    await api(`/threads/${state.selected}/members/${encodeURIComponent(person.id)}`, { method: 'DELETE' });
+    $('#modal').close();
+    await loadMessages(); toast(t('Member removed.'));
+  });
+  $('#modal-submit').textContent = t('Remove from group');
 }
 async function selectThread(threadId) {
   $('#conversations').classList.add('chat-open');
@@ -353,6 +383,12 @@ function renderMembers() {
     summary.append(el('strong', '', p.name), p.kind==='agent'?presenceBadge(p):el('small','',p.kind==='owner'?t('拥有者'):t('联系人')));
     row.append(personAvatar(p), summary);
     if (!p.active) row.append(el('span', 'badge off', 'OFF'));
+    if (state.me.kind !== 'agent' && state.currentThread?.kind === 'group' && p.id !== state.me.id && p.kind !== 'owner') {
+      const kick = el('button', 'thread-delete member-kick', '✕'); kick.type = 'button';
+      kick.title = t('Remove from group'); kick.setAttribute('aria-label', t('Remove {0} from group', p.name));
+      kick.addEventListener('click', () => kickMember(p));
+      row.append(kick);
+    }
     $('#inspector-member-list').append(row);
   }
 }

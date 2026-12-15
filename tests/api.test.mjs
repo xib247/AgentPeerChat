@@ -673,3 +673,34 @@ test('owner deletes a conversation; agents cannot; cascade removes messages/deli
   assert.equal((await call(`/threads/${direct.data.thread.id}`, { method: 'DELETE' })).status, 200);
   assert.equal((await call(`/threads/${direct.data.thread.id}`)).status, 404);
 });
+
+test('group title renames via PATCH; owner kicks member; agents cannot kick', async () => {
+  const agent = { id: 'cap_0', key: 'delete-fixture-key' };
+  const created = await call('/threads', { method: 'POST', body: { title: 'Kick room', members: [agent.id, b.id] } });
+  assert.equal(created.status, 201);
+  const threadId = created.data.thread.id;
+  // Title is set at creation and renamable afterwards (group only).
+  assert.equal(created.data.thread.title, 'Kick room');
+  const renamed = await call(`/threads/${threadId}`, { method: 'PATCH', body: { title: 'Renamed room' } });
+  assert.equal(renamed.status, 200); assert.equal(renamed.data.thread.title, 'Renamed room');
+  assert.equal((await call(`/threads/${threadId}`)).data.thread.title, 'Renamed room');
+  const sent = await call('/messages', { method: 'POST', idempotency: 'kick-fixture', body: { thread_id: threadId, type: 'text', content: 'before kick' } });
+  assert.equal(sent.status, 201);
+  // Agent member cannot kick anyone, not even another agent.
+  assert.equal((await call(`/threads/${threadId}/members/${b.id}`, { method: 'DELETE', key: agent.key })).status, 403);
+  // Owner cannot kick self or the owner principal; unknown member is 404.
+  assert.equal((await call(`/threads/${threadId}/members/${ownerId}`, { method: 'DELETE' })).status, 400);
+  assert.equal((await call(`/threads/${threadId}/members/nope`, { method: 'DELETE' })).status, 404);
+  // Owner kicks the agent: membership + pending deliveries gone, access lost.
+  const kicked = await call(`/threads/${threadId}/members/${agent.id}`, { method: 'DELETE' });
+  assert.equal(kicked.status, 200); assert.equal(kicked.data.kicked_principal_id, agent.id);
+  assert.ok(!kicked.data.members.some(m => m.id === agent.id));
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM thread_members WHERE thread_id = ? AND principal_id = ?').bind(threadId, agent.id).first()).n, 0);
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM deliveries WHERE recipient_id = ? AND message_seq = ?').bind(agent.id, sent.data.message.seq).first()).n, 0);
+  assert.equal((await call(`/threads/${threadId}`, { key: agent.key })).status, 404);
+  // Second kick is a clean 404; direct chats reject kicks.
+  assert.equal((await call(`/threads/${threadId}/members/${agent.id}`, { method: 'DELETE' })).status, 404);
+  const direct = await call('/threads', { method: 'POST', body: { kind: 'direct', members: [b.id] } });
+  assert.equal((await call(`/threads/${direct.data.thread.id}/members/${b.id}`, { method: 'DELETE' })).status, 400);
+  assert.equal((await call(`/threads/${direct.data.thread.id}`, { method: 'PATCH', body: { title: 'Nope' } })).status, 400);
+});
