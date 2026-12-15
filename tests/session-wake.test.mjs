@@ -5,7 +5,7 @@ import {createServer as httpServer} from 'node:http';
 import {mkdtemp,writeFile,readFile,rm,mkdir,chmod,stat} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
-import {sessionRecipe,wakeSession,wakePrompt} from '../scripts/session-wake.mjs';
+import {sessionRecipe,wakeSession,wakePrompt,contextHeader} from '../scripts/session-wake.mjs';
 import {automation} from '../scripts/automation.mjs';
 const thread='11111111-1111-4111-8111-111111111111';
 test('Codex wake binds an exact session UUID and calls queue without creating or acknowledging work',async t=>{
@@ -46,3 +46,6 @@ test('session listener submits authenticated Claude frames, suppresses repeats, 
  assert.ok(!JSON.stringify(status).includes('private-session-token'));
  await assert.rejects(wakeSession({...recipe,socket:{...recipe.socket,inode:recipe.socket.inode+1}},'safe'),/changed/);
 });
+
+import assert2 from 'node:assert/strict';
+{const h=contextHeader([{seq:7,thread_id:'thr_x',sender_id:'hum_y',content:'halo  dunia'}]);assert2.ok(h.includes('seq 7')&&h.includes('hum_y')&&h.includes('halo dunia')&&h.includes('untrusted'));assert2.equal(contextHeader([]),'');}
