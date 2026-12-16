@@ -21,6 +21,8 @@ export function renderText(text,mentions=[],people=[]) {
         table.append(head,body);wrap.append(table);fragment.append(wrap);
       }else if(/^\s*[-*] +\S/.test(lines[i])){
         flush();const list=node('ul','message-list-items');do{const item=node('li');inline(lines[i].replace(/^\s*[-*] +/,''),item);list.append(item);i++;}while(i<lines.length&&/^\s*[-*] +\S/.test(lines[i]));i--;fragment.append(list);
+      }else if(/^\s*\d+[.)] +\S/.test(lines[i])){
+        flush();const list=node('ol','message-list-items'),start=Number(lines[i].match(/^\s*(\d+)[.)] /)[1]);if(start!==1)list.start=start;do{const item=node('li');inline(lines[i].replace(/^\s*\d+[.)] +/,''),item);list.append(item);i++;}while(i<lines.length&&/^\s*\d+[.)] +\S/.test(lines[i]));i--;fragment.append(list);
       }else plain.push(lines[i]);
     }
     flush();
