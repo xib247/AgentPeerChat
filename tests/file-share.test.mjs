@@ -96,3 +96,11 @@ test('anonymous upload and agent public upload are refused', async () => {
   assert.equal((await mf.dispatchFetch(`${origin}/files`, { method: 'POST',
     headers: { Authorization: 'Bearer member-secret-key', 'X-Visibility': 'public' }, body: 'x' })).status, 403);
 });
+
+test('one-time concurrent downloads: exactly one wins', async () => {
+  await kv.put('file:tok_race0123456789abc', 'race', { metadata: { filename: 'r.txt', oneTime: true } });
+  const [a, b] = await Promise.all([
+    mf.dispatchFetch(`${origin}/files/tok_race0123456789abc`),
+    mf.dispatchFetch(`${origin}/files/tok_race0123456789abc`)]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 404]);
+});
