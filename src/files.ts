@@ -35,6 +35,7 @@ export async function fileRoutes(request: Request, env: Env, url: URL, ctx?: Exe
     if (!value) return json({ error: 'not_found' }, 404);
     if (who.principal.kind !== 'owner' && metadata?.uploader !== who.principal.id) return json({ error: 'forbidden' }, 403);
     await env.FILES.delete(`file:${token}`);
+    await env.DB.prepare('DELETE FROM file_claims WHERE token = ?').bind(token).run().catch(() => {});
     return json({ deleted: token });
   }
   if (request.method !== 'GET' && request.method !== 'HEAD')
@@ -48,9 +49,16 @@ export async function fileRoutes(request: Request, env: Env, url: URL, ctx?: Exe
       return new Response('Forbidden', { status: 403 });
   }
   if (metadata?.oneTime && request.method === 'GET') {
-    // Body is already in memory; delete before responding so the link
-    // is dead by the time the download completes. KV is eventually
-    // consistent, so a concurrent second GET may still slip through.
+    // Atomic claim in D1/SQLite: KV is eventually consistent, so the
+    // delete alone cannot stop a concurrent second download. First
+    // INSERT wins; the loser gets 404. Auth/allowlist already passed,
+    // so a wrong member never consumes the share.
+    const now = new Date();
+    try {
+      await env.DB.prepare('DELETE FROM file_claims WHERE expires_at <= ?').bind(now.toISOString()).run();
+      await env.DB.prepare('INSERT INTO file_claims (token, claimed_at, expires_at) VALUES (?, ?, ?)')
+        .bind(token, now.toISOString(), new Date(now.getTime() + 31 * 86400_000).toISOString()).run();
+    } catch { return new Response('Not found', { status: 404 }); }
     const deletion = env.FILES.delete(`file:${token}`).catch(() => {});
     if (ctx) ctx.waitUntil(deletion); else await deletion;
   }

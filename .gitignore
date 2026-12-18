@@ -30,3 +30,4 @@ public/agentpenpal-cli.tgz
 *.gz
 website/film/frames/
 **/agentpeerchat-film.html
+wrangler.live.json

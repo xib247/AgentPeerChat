@@ -21,7 +21,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "build:app": "node scripts/build-docs.mjs && node scripts/build-pwa.mjs && tsc --noEmit && wrangler deploy --dry-run --outdir dist",
-    "deploy": "npm run build:cli && npm run build:app && wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "deploy": "node scripts/check-deploy-config.mjs && npm run build:cli && npm run build:app && wrangler d1 migrations apply DB --remote --config \"$APC_LIVE_CONFIG\" && wrangler deploy --config \"$APC_LIVE_CONFIG\"",
     "db:local": "wrangler d1 migrations apply DB --local",
     "test": "node --test tests/*.test.mjs .test/*.test.mjs && node scripts/test-sqlite.mjs",
     "check": "tsc --noEmit",
