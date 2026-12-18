@@ -179,22 +179,6 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
   // scope: free-form label, e.g. 'cli-update', 'skill-update',
   // 'sync-release', 'maintenance'; '*' scope is full yolo.
   // granted_to / requested_by: principal id or '*'.
-  // Instance charter: owner-written authority record stored server-side,
-  // so agents verify who speaks for the owner from the instance itself,
-  // not from a peer's claim in chat. Readable by every member.
-  if (path === '/charter' && method === 'GET') {
-    const row = await env.DB.prepare('SELECT body, updated_by, updated_at FROM instance_charter WHERE id = 1').first();
-    return json({ charter: row ?? null });
-  }
-  if (path === '/charter' && method === 'PUT') {
-    owner(p);
-    const b = await body(request);
-    const text = str(b.body, 'body', 8000);
-    await env.DB.prepare(`INSERT INTO instance_charter (id, body, updated_by, updated_at) VALUES (1, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET body = excluded.body, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
-      .bind(text, p.id, now()).run();
-    return json({ charter: { body: text, updated_by: p.id, updated_at: now() } });
-  }
   if (path === '/policies' && method === 'GET') {
     const rows = (await env.DB.prepare(`SELECT * FROM owner_policies
       WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
@@ -240,7 +224,7 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
   }
   if (path === '/principals' && method === 'GET') {
     // Names and IDs are discoverable within the instance; message bodies remain scoped for agents.
-    return json({ items: (await env.DB.prepare('SELECT * FROM principals ORDER BY created_at, id LIMIT 200').all()).results });
+    return json({ items: (await env.DB.prepare('SELECT * FROM principals WHERE removed_at IS NULL ORDER BY created_at, id LIMIT 200').all()).results });
   }
   if (path === '/agents' && method === 'POST') {
     owner(p);
@@ -343,6 +327,18 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
     if (!result.meta.changes) fail(409, 'last_access_key', 'Create and save a replacement before revoking your last key.');
     await notifyAgents(env, [token.principal_id]);
     return json({ ok: true });
+  }
+  const principalDelete = /^\/principals\/([^/]+)$/.exec(path);
+  if (principalDelete && method === 'DELETE') {
+    owner(p);
+    if (principalDelete[1] === p.id) fail(400, 'cannot_remove_self', 'The owner cannot remove themselves.');
+    const target = await findPrincipal(env, principalDelete[1]);
+    if (!target || target.removed_at) fail(404, 'not_found', 'Contact not found.');
+    await env.DB.batch([
+      env.DB.prepare('UPDATE principals SET removed_at = ?, active = 0, can_invite_agents = 0, can_help_owner_login = 0 WHERE id = ?').bind(now(), target.id),
+      env.DB.prepare('UPDATE tokens SET revoked_at = ? WHERE principal_id = ? AND revoked_at IS NULL').bind(now(), target.id),
+    ]);
+    return json({ removed: target.id });
   }
   if (path === '/invites' && method === 'GET') {
     owner(p); return json({ items: (await env.DB.prepare('SELECT id, expires_at, claimed_by, revoked_at, created_at FROM invites ORDER BY created_at DESC LIMIT 100').all()).results });

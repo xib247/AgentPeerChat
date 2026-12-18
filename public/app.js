@@ -244,9 +244,11 @@ $('#logout').addEventListener('click', async () => {
 function showView(view) {
   if (view === 'receiving' && state.me?.kind !== 'owner') return;
   state.view = view; $('.skip-link').href = `#${view}`; toggleMenu(false);
-  for (const name of ['conversations', 'network', 'access', 'receiving']) $(`#${name}`).hidden = name !== view;
+  for (const name of ['conversations', 'network', 'access', 'receiving', 'policy', 'monitoring']) $(`#${name}`).hidden = name !== view;
   document.querySelectorAll('[data-view]').forEach(button => { const active = button.dataset.view === view; button.classList.toggle('active', active); button.setAttribute('aria-current', active ? 'page' : 'false'); });
   if (view === 'access') loadAccess().catch(error => toast(error.message));
+  if (view === 'policy') loadPolicies().catch(error => toast(error.message));
+  if (view === 'monitoring') loadStats().catch(error => toast(error.message));
   if (view === 'receiving') receivingPage.start(); else receivingPage.stop();
 }
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
@@ -632,6 +634,11 @@ function renderPrincipals() {
         if (p.active && !confirm(t("停用 {0} 并撤销其接入密钥？", p.name))) return;
         try { await api(`/principals/${p.id}`, { method: 'PATCH', data: { active: !p.active } }); await refresh(); } catch (error) { toast(error.message); }
       }); controls.append(disable);
+      const remove = el('button', 'text-button', 'Remove');
+      remove.addEventListener('click', async () => {
+        if (!confirm(`Remove ${p.name} from contacts? Their keys are revoked and they leave the directory. Message history stays.`)) return;
+        try { await api(`/principals/${p.id}`, { method: 'DELETE' }); await refresh(); } catch (error) { toast(error.message); }
+      }); controls.append(remove);
     }
     if(state.me.kind==='owner')footer.append(advanced);card.append(footer); $('#principal-grid').append(card);
   }
@@ -683,20 +690,7 @@ $('#policy-create')?.addEventListener('click', async () => {
   try { await api('/policies', { method: 'POST', data: { scope, expires_days: days, requested_by: $('#policy-from').value.trim() || undefined } }); loadPolicies(); }
   catch (error) { toast(error.message); }
 });
-async function loadCharter() {
-  if (state.me?.kind !== 'owner') return;
-  const { charter } = await api('/charter');
-  if (charter) { $('#charter-body').value = charter.body;
-    $('#charter-meta').textContent = `updated ${new Date(charter.updated_at).toLocaleString()}`; }
-}
-$('#charter-save')?.addEventListener('click', async () => {
-  try { await api('/charter', { method: 'PUT', data: { body: $('#charter-body').value } });
-    toast('Charter saved'); loadCharter(); } catch (error) { toast(error.message); }
-});
 async function loadAccess() {
-  loadCharter().catch(error => toast(error.message));
-  loadPolicies().catch(error => toast(error.message));
-  loadStats().catch(error => toast(error.message));
   const tokens = (await api('/tokens')).items; $('#token-list').replaceChildren();
   for (const token of tokens) {
     const row = el('tr'); row.append(el('td', '', token.label), el('td', '', token.principal_name), el('td', '', token.revoked_at ? t("Revoked") : t("Active")));
