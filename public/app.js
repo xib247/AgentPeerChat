@@ -648,7 +648,7 @@ function renderPrincipals() {
       }); controls.append(disable);
       const remove = el('button', 'text-button', 'Remove');
       remove.addEventListener('click', async () => {
-        if (!confirm(`Remove ${p.name} from contacts? Their keys are revoked and they leave the directory. Message history stays.`)) return;
+        if (!confirm(`Remove ${p.name} from contacts? ALL their data is purged: keys, messages, memberships, deliveries. This cannot be undone.`)) return;
         try { await api(`/principals/${p.id}`, { method: 'DELETE' }); await refresh(); } catch (error) { toast(error.message); }
       }); controls.append(remove);
     }

@@ -336,11 +336,27 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
     if (principalDelete[1] === p.id) fail(400, 'cannot_remove_self', 'The owner cannot remove themselves.');
     const target = await findPrincipal(env, principalDelete[1]);
     if (!target || target.removed_at) fail(404, 'not_found', 'Contact not found.');
+    // Remove means purge: no leftover rows anywhere for this contact.
+    const id = target.id;
     await env.DB.batch([
-      env.DB.prepare('UPDATE principals SET removed_at = ?, active = 0, can_invite_agents = 0, can_help_owner_login = 0 WHERE id = ?').bind(now(), target.id),
-      env.DB.prepare('UPDATE tokens SET revoked_at = ? WHERE principal_id = ? AND revoked_at IS NULL').bind(now(), target.id),
+      env.DB.prepare('DELETE FROM deliveries WHERE recipient_id = ? OR message_seq IN (SELECT seq FROM messages WHERE sender_id = ?)').bind(id, id),
+      env.DB.prepare('DELETE FROM messages WHERE sender_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM thread_members WHERE principal_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM realtime_tickets WHERE principal_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM agent_receiving_activity WHERE principal_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM receiver_leases WHERE principal_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM direct_receivers WHERE principal_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM push_subscriptions WHERE principal_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM pairings WHERE principal_id = ? OR created_by = ?').bind(id, id),
+      env.DB.prepare('DELETE FROM owner_login_grants WHERE issuer_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM file_shares WHERE uploader = ?').bind(id),
+      env.DB.prepare('DELETE FROM owner_policies WHERE granted_to = ? OR requested_by = ?').bind(id, id),
+      env.DB.prepare('DELETE FROM invites WHERE claimed_by = ?').bind(id),
+      env.DB.prepare('UPDATE threads SET created_by = ? WHERE created_by = ?').bind(p.id, id),
+      env.DB.prepare('DELETE FROM tokens WHERE principal_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM principals WHERE id = ?').bind(id),
     ]);
-    return json({ removed: target.id });
+    return json({ removed: id, purged: true });
   }
   if (path === '/invites' && method === 'GET') {
     owner(p);
