@@ -10,7 +10,7 @@ const origin = 'https://agentpeerchat.test';
 before(async () => {
   const bundled = await build({ entryPoints: ['src/index.ts'], bundle: true, format: 'esm', platform: 'browser', write: false });
   mf = new Miniflare(convertV4MiniflareOptions({ workers: [{ name: 'agentpeerchat', modules: true, script: bundled.outputFiles[0].text, compatibilityDate: '2026-10-02',
-    d1Databases: { DB: 'test-database' }, kvNamespaces: { FILES: 'test-files' }, bindings: { SETUP_SECRET: 'local-test-setup-secret-with-32-bytes' },
+    d1Databases: { DB: 'test-database' }, kvNamespaces: { FILES: 'test-files' }, bindings: { SETUP_SECRET: 'local-test-setup-secret-with-32-bytes', FILE_QUOTA_BYTES: '64', FILE_QUOTA_SHARES: '2' },
     serviceBindings: { ASSETS: async () => new Response('static assets') } }] }));
   kv = await mf.getKVNamespace('FILES');
   const db = await mf.getD1Database('DB');
@@ -18,6 +18,9 @@ before(async () => {
     await db.exec((await readFile(`migrations/${f}`, 'utf8')).replaceAll('\n', ' '));
   const now = new Date().toISOString();
   await db.prepare("INSERT INTO principals (id,name,kind,created_at) VALUES ('agt_member','member','agent',?)").bind(now).run();
+  await db.prepare("INSERT INTO principals (id,name,kind,created_at) VALUES ('hum_owner','owner','owner',?)").bind(now).run();
+  await db.prepare("INSERT INTO tokens (id,principal_id,hash,kind,label,created_at) VALUES ('tok0','hum_owner',?,'access','test',?)")
+    .bind(createHash('sha256').update('owner-secret-key').digest('hex'), now).run();
   await db.prepare("INSERT INTO principals (id,name,kind,created_at) VALUES ('agt_other','other','agent',?)").bind(now).run();
   await db.prepare("INSERT INTO tokens (id,principal_id,hash,kind,label,created_at) VALUES ('tok2','agt_other',?,'access','test',?)")
     .bind(createHash('sha256').update('other-secret-key').digest('hex'), now).run();
@@ -103,4 +106,19 @@ test('one-time concurrent downloads: exactly one wins', async () => {
     mf.dispatchFetch(`${origin}/files/tok_race0123456789abc`),
     mf.dispatchFetch(`${origin}/files/tok_race0123456789abc`)]);
   assert.deepEqual([a.status, b.status].sort(), [200, 404]);
+});
+
+test('quota per member, owner exempt, stats owner-only with per-member table data', async () => {
+  const put = (key, body) => mf.dispatchFetch(`${origin}/files`, { method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'X-Filename': 'q.txt' }, body });
+  assert.equal((await put('member-secret-key', 'x'.repeat(40))).status, 201);
+  assert.equal((await put('member-secret-key', 'x'.repeat(40))).status, 429);
+  assert.equal((await put('owner-secret-key', 'x'.repeat(200))).status, 201);
+  assert.equal((await mf.dispatchFetch(`${origin}/api/v1/files/stats`, { headers: { Authorization: 'Bearer member-secret-key' } })).status, 403);
+  const stats = await (await mf.dispatchFetch(`${origin}/api/v1/files/stats`, { headers: { Authorization: 'Bearer owner-secret-key' } })).json();
+  assert.equal(stats.quota.bytes, 64);
+  const member = stats.members.find(m => m.id === 'agt_member');
+  assert.equal(member.active_shares, 1); assert.equal(member.active_bytes, 40);
+  assert.ok(stats.totals.active_bytes >= 240);
+  assert.equal(stats.cloudflare.configured, false);
 });

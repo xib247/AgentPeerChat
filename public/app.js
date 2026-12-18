@@ -636,7 +636,35 @@ function renderPrincipals() {
     if(state.me.kind==='owner')footer.append(advanced);card.append(footer); $('#principal-grid').append(card);
   }
 }
+const fmtBytes = n => n >= 1048576 ? (n/1048576).toFixed(1)+' MB' : n >= 1024 ? (n/1024).toFixed(1)+' KB' : n+' B';
+async function loadStats() {
+  if (state.me?.kind !== 'owner') return;
+  const stats = await api('/files/stats');
+  const cf = stats.cloudflare;
+  $('#stats-summary').textContent =
+    `Active shares ${stats.totals.active_shares} · storage ${fmtBytes(stats.totals.active_bytes)} · downloads ${stats.totals.downloads}` +
+    (cf.configured && cf.requests_today_utc !== undefined
+      ? ` · Cloudflare requests today ${cf.requests_today_utc}/${cf.daily_limit} (${cf.percent}%)`
+      : ' · Cloudflare requests: analytics not configured');
+  $('#stats-members').replaceChildren(...stats.members.map(m => {
+    const row = el('tr');
+    const pct = Math.min(100, Math.round(m.active_bytes / stats.quota.bytes * 100));
+    row.append(el('td','',m.name), el('td','',m.kind), el('td','',String(m.active_shares)),
+      el('td','',fmtBytes(m.active_bytes)), el('td','',`${pct}% of ${fmtBytes(stats.quota.bytes)}`), el('td','',String(m.downloads)));
+    return row;
+  }));
+  const nameOf = id => stats.members.find(m => m.id === id)?.name ?? id;
+  $('#stats-recent').replaceChildren(...stats.recent.map(f => {
+    const row = el('tr');
+    const stateText = f.deleted_at ? 'deleted' : new Date(f.expires_at) <= new Date() ? 'expired' : 'active';
+    row.append(el('td','',f.filename), el('td','',nameOf(f.uploader)), el('td','',fmtBytes(f.size)),
+      el('td','',f.visibility + (f.one_time ? ' · 1x' : '')), el('td','',String(f.downloads)),
+      el('td','',new Date(f.expires_at).toLocaleString()), el('td','',stateText));
+    return row;
+  }));
+}
 async function loadAccess() {
+  loadStats().catch(error => toast(error.message));
   const tokens = (await api('/tokens')).items; $('#token-list').replaceChildren();
   for (const token of tokens) {
     const row = el('tr'); row.append(el('td', '', token.label), el('td', '', token.principal_name), el('td', '', token.revoked_at ? t("Revoked") : t("Active")));

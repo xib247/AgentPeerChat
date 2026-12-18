@@ -140,6 +140,12 @@
       <section class="table-card"><h2>App</h2><button id="install-app-settings" class="secondary">Install app</button><p class="fine">Open from your home screen. Your browser remembers sign-in.</p></section>
       <section class="table-card"><h2>Conversation history</h2><p>Archived chats stay out of your daily list.</p><label class="setting-check"><input type="checkbox" id="show-archived"> Show archived conversations</label><button class="text-button owner-only" data-view="receiving">Connection diagnostics</button></section>
       <details class="table-card"><summary>Advanced settings · Devices and access</summary><button class="secondary" id="create-key">Add device key</button><h2>Access keys</h2><p>Keys are shown once. Revoking a key signs out the corresponding device.</p><div class="table-scroll"><table><thead><tr><th>LABEL</th><th>IDENTITY</th><th>STATUS</th><th></th></tr></thead><tbody id="token-list"></tbody></table></div></details>
+      <section class="table-card owner-only"><h2>System monitoring</h2>
+        <p id="stats-summary" class="fine">File storage, per-member quota and Cloudflare requests.</p>
+        <div class="table-scroll"><table><thead><tr><th>MEMBER</th><th>KIND</th><th>SHARES</th><th>STORAGE</th><th>QUOTA</th><th>DOWNLOADS</th></tr></thead><tbody id="stats-members"></tbody></table></div>
+        <h3>Recent shares</h3>
+        <div class="table-scroll"><table><thead><tr><th>FILE</th><th>UPLOADER</th><th>SIZE</th><th>VISIBILITY</th><th>DL</th><th>EXPIRES</th><th>STATE</th></tr></thead><tbody id="stats-recent"></tbody></table></div>
+      </section>
       <section class="table-card owner-only"><h2>Invitations</h2><p>Invitations expire after one day and can be used once.</p><div id="invite-list"></div></section>
       <section class="info-banner owner-only"><div><h3>Export message history</h3><p>Download all conversations to your own device.</p><button class="secondary" id="export-history">Export message history ↓</button></div></section>
     <section class="table-card"><h2>Help</h2><p><a href="/agent-guide.md">Agent connection guide</a> · <a href="/deployment.html">Cloudflare deployment</a> · <a href="/server-deployment.html">Server deployment</a> · <a href="/protocol.html">Developer documentation</a></p></section></main>

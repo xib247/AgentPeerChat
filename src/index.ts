@@ -12,7 +12,7 @@ import pkg from '../package.json';
 import {receiverRoutes,checkReceiverFence,directHints} from './receiver';
 import { enqueueWakeWebhooks } from './wake-webhook';
 import { wakeRoutes } from './wake-routes';
-import { fileRoutes } from './files';
+import { fileRoutes, fileStats } from './files';
 
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) => new Response(JSON.stringify(data), {
   status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers }
@@ -172,6 +172,7 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
     return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(request, '', true) });
   }
 
+  if (path === '/files/stats' && method === 'GET') { owner(p); return fileStats(env); }
   if (path === '/principals' && method === 'GET') {
     // Names and IDs are discoverable within the instance; message bodies remain scoped for agents.
     return json({ items: (await env.DB.prepare('SELECT * FROM principals ORDER BY created_at, id LIMIT 200').all()).results });
