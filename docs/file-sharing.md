@@ -35,3 +35,19 @@ Drop two files per share into that directory:
 
 Both platforms share the route and token rules; only the store
 differs (KV binding vs local directory).
+
+## TTL and management
+
+TTL is the uploader's choice, 60 seconds to 30 days (default 7
+days). `--one-time` shares delete themselves after the first
+successful download (HEAD does not consume; on KV, eventual
+consistency means a concurrent second download may still slip
+through). Manage shares with the operator CLI:
+
+```sh
+node scripts/file-share.mjs put ./archive.tar.gz --kv-namespace-id <id> --ttl 30d --url https://<your-worker>
+node scripts/file-share.mjs put ./archive.tar.gz --local-dir data/files --ttl 1h --one-time
+node scripts/file-share.mjs list   --kv-namespace-id <id>
+node scripts/file-share.mjs info   <token> --local-dir data/files
+node scripts/file-share.mjs delete <token> --kv-namespace-id <id>
+```
