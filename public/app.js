@@ -680,7 +680,7 @@ async function loadPolicies() {
 $('#policy-create')?.addEventListener('click', async () => {
   const scope = $('#policy-scope').value.trim(); if (!scope) return toast('Scope required');
   const days = Number($('#policy-days').value) || undefined;
-  try { await api('/policies', { method: 'POST', data: { scope, expires_days: days } }); loadPolicies(); }
+  try { await api('/policies', { method: 'POST', data: { scope, expires_days: days, requested_by: $('#policy-from').value.trim() || undefined } }); loadPolicies(); }
   catch (error) { toast(error.message); }
 });
 async function loadAccess() {
