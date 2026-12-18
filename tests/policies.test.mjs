@@ -49,4 +49,6 @@ test('owner removes a contact: directory excludes, keys revoked', async () => {
   const items = (await (await call('/principals', 'owner-key')).json()).items;
   assert.ok(!items.some(i => i.id === 'agt_a'));
   assert.equal((await call('/me', 'a-key')).status, 401);
+  const receiving = (await (await call('/agents/receiving', 'owner-key')).json()).items;
+  assert.ok(!receiving.some(i => i.id === 'agt_a'));
 });
