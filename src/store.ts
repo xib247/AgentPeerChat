@@ -49,6 +49,8 @@ export class D1MessageStore implements MessageStore {
       SELECT r.recipient_id, m.seq FROM recipients r CROSS JOIN messages m WHERE m.id = ?`).bind(...m.recipients, m.id));
     statements.push(this.db.prepare('UPDATE threads SET message_count = message_count + 1, last_message_seq = (SELECT seq FROM messages WHERE id = ?) WHERE id = ?')
       .bind(m.id, m.thread_id));
+    statements.push(this.db.prepare('UPDATE thread_members SET sent_count = sent_count + 1 WHERE thread_id = ? AND principal_id = ?')
+      .bind(m.thread_id, m.sender_id));
     try { await this.db.batch(statements); }
     catch (error) {
       // A concurrent retry may have won. D1 rolls the entire batch back on failure.
