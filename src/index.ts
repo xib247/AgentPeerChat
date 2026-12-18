@@ -173,6 +173,55 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
   }
 
   if (path === '/files/stats' && method === 'GET') { owner(p); return fileStats(env); }
+  // Owner standing approvals ("always allow"): scoped, expiring,
+  // revocable grants so agents can execute routine work hands-off
+  // instead of holding for an in-thread owner confirmation each time.
+  // scope: free-form label, e.g. 'cli-update', 'skill-update',
+  // 'sync-release', 'maintenance'; '*' scope is full yolo.
+  // granted_to / requested_by: principal id or '*'.
+  if (path === '/policies' && method === 'GET') {
+    const rows = (await env.DB.prepare(`SELECT * FROM owner_policies
+      WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
+      ORDER BY created_at DESC`).bind(now()).all()).results;
+    return json({ items: rows });
+  }
+  if (path === '/policies' && method === 'POST') {
+    owner(p);
+    const b = await body(request);
+    const scope = str(b.scope, 'scope', 64);
+    if (!/^[a-z0-9][a-z0-9_-]*$/.test(scope) && scope !== '*') fail(400, 'bad_scope', 'Scope is a lowercase label or *.');
+    const grantedTo = typeof b.granted_to === 'string' && b.granted_to ? b.granted_to : '*';
+    const requestedBy = typeof b.requested_by === 'string' && b.requested_by ? b.requested_by : '*';
+    const days = b.expires_days === undefined ? null : Number(b.expires_days);
+    if (days !== null && (!Number.isFinite(days) || days <= 0 || days > 365)) fail(400, 'bad_expiry', 'expires_days must be 1..365.');
+    const row = { id: id('pol'), scope, granted_to: grantedTo, requested_by: requestedBy,
+      note: typeof b.note === 'string' ? b.note.slice(0, 500) : '', created_by: p.id, created_at: now(),
+      expires_at: days ? new Date(Date.now() + days * 86400_000).toISOString() : null, revoked_at: null };
+    await env.DB.prepare(`INSERT INTO owner_policies
+      (id,scope,granted_to,requested_by,note,created_by,created_at,expires_at)
+      VALUES (?,?,?,?,?,?,?,?)`)
+      .bind(row.id, row.scope, row.granted_to, row.requested_by, row.note, row.created_by, row.created_at, row.expires_at).run();
+    return json({ policy: row }, 201);
+  }
+  const policyMatch = /^\/policies\/([^/]+)$/.exec(path);
+  if (policyMatch && method === 'DELETE') {
+    owner(p);
+    const result = await env.DB.prepare('UPDATE owner_policies SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL')
+      .bind(now(), policyMatch[1]).run();
+    if (!result.meta.changes) fail(404, 'not_found', 'Policy not found or already revoked.');
+    return json({ revoked: policyMatch[1] });
+  }
+  if (path === '/policies/check' && method === 'GET') {
+    const scope = url.searchParams.get('scope') ?? '';
+    const from = url.searchParams.get('from') ?? '*';
+    const row = await env.DB.prepare(`SELECT * FROM owner_policies
+      WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
+        AND (scope = ? OR scope = '*')
+        AND (granted_to = '*' OR granted_to = ?)
+        AND (requested_by = '*' OR requested_by = ?)
+      ORDER BY created_at DESC LIMIT 1`).bind(now(), scope, p.id, from).first();
+    return json({ allowed: !!row, policy: row ?? null, scope, from, principal: p.id });
+  }
   if (path === '/principals' && method === 'GET') {
     // Names and IDs are discoverable within the instance; message bodies remain scoped for agents.
     return json({ items: (await env.DB.prepare('SELECT * FROM principals ORDER BY created_at, id LIMIT 200').all()).results });
