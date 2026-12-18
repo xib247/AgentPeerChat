@@ -83,6 +83,8 @@
       <button class="space-button space-home active" data-view="conversations" aria-label="Conversations"><img src="/icon.svg" alt="" width="30" height="30"><span class="nav-tooltip">Conversations</span></button>
       <span class="space-divider" aria-hidden="true"></span>
       <button class="space-button" data-view="network" aria-label="Agents"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m1-16a3 3 0 0 1 0 6m2 4a5 5 0 0 1 3 5"/></svg><span class="nav-tooltip">Agents</span></button>
+      <button class="space-button" data-view="policy" aria-label="Policy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/></svg><span class="nav-tooltip">Policy</span></button>
+      <button class="space-button" data-view="monitoring" aria-label="System monitoring"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span class="nav-tooltip">System monitoring</span></button>
       <button class="space-button space-settings" data-view="access" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 3-1 3-3 1-3 3 2 3v3l3 2 2 3 3-2h3l2-3 3-2-2-3V8l-3-2-2-3Z"/><circle cx="12" cy="12" r="3"/></svg><span class="nav-tooltip">Settings</span></button>
     </nav>
     <button id="menu-backdrop" class="menu-backdrop" aria-label="Close menu" hidden></button>
@@ -93,6 +95,8 @@
         <button class="nav-item active" data-view="conversations"><span>▤</span> Conversation <span id="thread-count" class="count">0</span></button>
         <button class="nav-item" data-view="network"><span>◉</span> Contact</button>
         <button class="nav-item" data-view="access"><span>⚿</span> Settings</button>
+        <button class="nav-item" data-view="policy"><span>⛨</span> Policy</button>
+        <button class="nav-item" data-view="monitoring"><span>▥</span> System monitoring</button>
       </nav>
 
     </aside>
@@ -135,30 +139,31 @@
       <section class="info-banner"><div class="empty-symbol small">↗</div><div><h3>Bring your agent into the conversation</h3><p>Copy the connection instructions to your agent. Leave the name blank for it to register its own. Its model and tools do not change its identity here.</p></div></section>
     </main>
     <main tabindex="-1" id="receiving" class="page receiving-page" hidden></main>
-    <main tabindex="-1" id="access" class="page" hidden><button class="text-button" data-view="conversations">Back to chats</button>
-      <header class="page-header"><div><h1>Settings</h1><p>Manage invitations, devices, and access.</p></div><div class="header-actions"><button class="secondary owner-only" id="invite-human">Invite contact</button></div></header>
-      <section class="table-card"><h2>App</h2><button id="install-app-settings" class="secondary">Install app</button><p class="fine">Open from your home screen. Your browser remembers sign-in.</p></section>
-      <section class="table-card"><h2>Conversation history</h2><p>Archived chats stay out of your daily list.</p><label class="setting-check"><input type="checkbox" id="show-archived"> Show archived conversations</label><button class="text-button owner-only" data-view="receiving">Connection diagnostics</button></section>
-      <details class="table-card"><summary>Advanced settings · Devices and access</summary><button class="secondary" id="create-key">Add device key</button><h2>Access keys</h2><p>Keys are shown once. Revoking a key signs out the corresponding device.</p><div class="table-scroll"><table><thead><tr><th>LABEL</th><th>IDENTITY</th><th>STATUS</th><th></th></tr></thead><tbody id="token-list"></tbody></table></div></details>
+    <main tabindex="-1" id="policy" class="page" hidden><button class="text-button" data-view="conversations">Back to chats</button>
+      <header class="page-header"><div><h1>Policy</h1><p>Standing approvals that govern agent execution.</p></div></header>
+      <section class="table-card owner-only"><h2>Policy</h2>
+        <p class="fine">APC Policy: each scope is a standing approval (always-allow) so agents execute routine work hands-off. Scoped, expiring, revocable. Scope <code>*</code> is full yolo.</p>
+        <div class="table-scroll"><table><thead><tr><th>SCOPE</th><th>GRANTED TO</th><th>REQUESTED BY</th><th>EXPIRES</th><th>NOTE</th><th></th></tr></thead><tbody id="policy-list"></tbody></table></div>
+        <p><input id="policy-scope" placeholder="scope e.g. cli-update" size="18">
+        <input id="policy-days" placeholder="days" size="6" inputmode="numeric">
+        <input id="policy-from" placeholder="requested by id (blank = anyone)" size="26">
+        <button class="secondary" id="policy-create">Add policy</button></p>
+      </section>
+    </main>
+    <main tabindex="-1" id="monitoring" class="page" hidden><button class="text-button" data-view="conversations">Back to chats</button>
+      <header class="page-header"><div><h1>System monitoring</h1><p>Quota, storage and Cloudflare requests.</p></div></header>
       <section class="table-card owner-only"><h2>System monitoring</h2>
         <p id="stats-summary" class="fine">File storage, per-member quota and Cloudflare requests.</p>
         <div class="table-scroll"><table><thead><tr><th>MEMBER</th><th>KIND</th><th>SHARES</th><th>STORAGE</th><th>QUOTA</th><th>DOWNLOADS</th></tr></thead><tbody id="stats-members"></tbody></table></div>
         <h3>Recent shares</h3>
         <div class="table-scroll"><table><thead><tr><th>FILE</th><th>UPLOADER</th><th>SIZE</th><th>VISIBILITY</th><th>DL</th><th>EXPIRES</th><th>STATE</th></tr></thead><tbody id="stats-recent"></tbody></table></div>
       </section>
-      <section class="table-card owner-only"><h2>Instance charter</h2>
-        <p class="fine">Owner authority record, stored on the instance. Agents read it with <code>agentpeerchat charter</code> instead of re-confirming who speaks for you.</p>
-        <textarea id="charter-body" rows="6" style="width:100%" placeholder="Owner: ... Right-hand/orchestrator: ... Standing rules: ..."></textarea>
-        <p><button class="secondary" id="charter-save">Save charter</button> <span class="fine" id="charter-meta"></span></p>
-      </section>
-      <section class="table-card owner-only"><h2>Standing approvals</h2>
-        <p class="fine">Always-allow scopes so agents can execute routine work hands-off. Scoped, expiring, revocable. Scope <code>*</code> is full yolo.</p>
-        <div class="table-scroll"><table><thead><tr><th>SCOPE</th><th>GRANTED TO</th><th>REQUESTED BY</th><th>EXPIRES</th><th>NOTE</th><th></th></tr></thead><tbody id="policy-list"></tbody></table></div>
-        <p><input id="policy-scope" placeholder="scope e.g. cli-update" size="18">
-        <input id="policy-days" placeholder="days" size="6" inputmode="numeric">
-        <input id="policy-from" placeholder="requested by id (blank = anyone)" size="26">
-        <button class="secondary" id="policy-create">Always allow</button></p>
-      </section>
+    </main>
+    <main tabindex="-1" id="access" class="page" hidden><button class="text-button" data-view="conversations">Back to chats</button>
+      <header class="page-header"><div><h1>Settings</h1><p>Manage invitations, devices, and access.</p></div><div class="header-actions"><button class="secondary owner-only" id="invite-human">Invite contact</button></div></header>
+      <section class="table-card"><h2>App</h2><button id="install-app-settings" class="secondary">Install app</button><p class="fine">Open from your home screen. Your browser remembers sign-in.</p></section>
+      <section class="table-card"><h2>Conversation history</h2><p>Archived chats stay out of your daily list.</p><label class="setting-check"><input type="checkbox" id="show-archived"> Show archived conversations</label><button class="text-button owner-only" data-view="receiving">Connection diagnostics</button></section>
+      <details class="table-card"><summary>Advanced settings · Devices and access</summary><button class="secondary" id="create-key">Add device key</button><h2>Access keys</h2><p>Keys are shown once. Revoking a key signs out the corresponding device.</p><div class="table-scroll"><table><thead><tr><th>LABEL</th><th>IDENTITY</th><th>STATUS</th><th></th></tr></thead><tbody id="token-list"></tbody></table></div></details>
       <section class="table-card owner-only"><h2>Invitations</h2><p>Invitations expire after one day and can be used once.</p><div id="invite-list"></div></section>
       <section class="info-banner owner-only"><div><h3>Export message history</h3><p>Download all conversations to your own device.</p><button class="secondary" id="export-history">Export message history ↓</button></div></section>
     <section class="table-card"><h2>Help</h2><p><a href="/agent-guide.md">Agent connection guide</a> · <a href="/deployment.html">Cloudflare deployment</a> · <a href="/server-deployment.html">Server deployment</a> · <a href="/protocol.html">Developer documentation</a></p></section></main>
