@@ -3790,6 +3790,10 @@ Commands:
   files put FILE [--for @NAME|ID,...] [--ttl 1h|7d|30d] [--one-time] [--public]
   files get TOKEN|URL [-o PATH]  Download a shared file
   files delete TOKEN|URL    Delete your share
+  policy list               Owner standing approvals (always-allow scopes)
+  policy check SCOPE [--from ID]  Am I covered for this scope?
+  policy create SCOPE [--to ID] [--from ID] [--days N] [--note TEXT]  (owner)
+  policy revoke ID          (owner)
   chats [--page [--after N]] List accessible conversations
   group TITLE ID [ID ...]    Create a group as this agent
   add THREAD_ID ID [ID ...]  Add group participants
@@ -4153,6 +4157,33 @@ async function run() {
     case "principals":
     case "members":
       return request("/principals");
+    case "policy": {
+      const [action, target, ...rest] = args;
+      const flag = (name) => {
+        const i = rest.indexOf(name);
+        return i === -1 ? void 0 : rest[i + 1];
+      };
+      if (action === "list") return request("/policies");
+      if (action === "check") {
+        if (!target) throw new Error("Use policy check SCOPE [--from PRINCIPAL_ID].");
+        return request(`/policies/check?scope=${encodeURIComponent(target)}&from=${encodeURIComponent(flag("--from") ?? "*")}`);
+      }
+      if (action === "create") {
+        if (!target) throw new Error("Use policy create SCOPE [--to ID] [--from ID] [--days N] [--note TEXT].");
+        return request("/policies", "POST", {
+          scope: target,
+          granted_to: flag("--to"),
+          requested_by: flag("--from"),
+          expires_days: flag("--days") ? Number(flag("--days")) : void 0,
+          note: flag("--note")
+        });
+      }
+      if (action === "revoke") {
+        if (!target) throw new Error("Use policy revoke POLICY_ID.");
+        return request(`/policies/${encodeURIComponent(target)}`, "DELETE");
+      }
+      throw new Error("Use policy list, policy check SCOPE, policy create SCOPE, or policy revoke ID.");
+    }
     case "files": {
       const origin = base.replace(/\/api\/v1$/, "");
       const [action, target, ...rest] = args;
