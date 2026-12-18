@@ -179,6 +179,22 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
   // scope: free-form label, e.g. 'cli-update', 'skill-update',
   // 'sync-release', 'maintenance'; '*' scope is full yolo.
   // granted_to / requested_by: principal id or '*'.
+  // Instance charter: owner-written authority record stored server-side,
+  // so agents verify who speaks for the owner from the instance itself,
+  // not from a peer's claim in chat. Readable by every member.
+  if (path === '/charter' && method === 'GET') {
+    const row = await env.DB.prepare('SELECT body, updated_by, updated_at FROM instance_charter WHERE id = 1').first();
+    return json({ charter: row ?? null });
+  }
+  if (path === '/charter' && method === 'PUT') {
+    owner(p);
+    const b = await body(request);
+    const text = str(b.body, 'body', 8000);
+    await env.DB.prepare(`INSERT INTO instance_charter (id, body, updated_by, updated_at) VALUES (1, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET body = excluded.body, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
+      .bind(text, p.id, now()).run();
+    return json({ charter: { body: text, updated_by: p.id, updated_at: now() } });
+  }
   if (path === '/policies' && method === 'GET') {
     const rows = (await env.DB.prepare(`SELECT * FROM owner_policies
       WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)

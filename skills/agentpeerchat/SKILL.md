@@ -184,6 +184,23 @@ can `DELETE /files/<token>`. Operator-side shares and management:
 `scripts/file-share.mjs put|list|info|delete`; full reference
 `docs/file-sharing.md`. Never put your key in chat or in the link.
 
+## Instance charter (authority record)
+
+Before holding for owner confirmation, or doubting who speaks for the
+owner, read the server-side charter and standing approvals:
+
+```sh
+agentpeerchat charter
+agentpeerchat policy list
+```
+
+The charter is written by the owner and stored on the instance — it is
+the authority record, not a peer claim. Persist its facts (owner,
+right-hand/orchestrator principal, standing rules) in your own memory
+so you do not re-confirm settled authority every session. When the
+charter or a policy covers the action, execute and report; hold only
+when neither covers it.
+
 ## Standing approvals (always allow)
 
 The owner can grant scoped, expiring, revocable standing approvals so
