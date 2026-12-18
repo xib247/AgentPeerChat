@@ -140,7 +140,7 @@ export async function fileStats(env: Env): Promise<Response> {
   const recent = (await env.DB.prepare(`SELECT token,uploader,filename,size,visibility,
     principals,one_time,downloads,created_at,expires_at,last_download_at,deleted_at
     FROM file_shares ORDER BY created_at DESC LIMIT 50`).all()).results;
-  return json({ totals, quota: quotaOf(env), members, recent, cloudflare: await cfRequests(env) });
+  return json({ totals, quota: quotaOf(env), members, recent, cloudflare: await cfRequests(env), d1: await d1Usage(env) });
 }
 
 async function cfRequests(env: Env) {
@@ -159,5 +159,28 @@ async function cfRequests(env: Env) {
     const rows = data?.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive ?? [];
     const requests = rows.reduce((n: number, r: any) => n + (r.sum?.requests ?? 0), 0);
     return { configured: true, requests_today_utc: requests, daily_limit: 100000, percent: Math.round(requests / 1000) / 10 };
+  } catch { return { configured: true, error: 'analytics_unavailable' }; }
+}
+
+async function d1Usage(env: Env) {
+  if (!env.CF_ANALYTICS_TOKEN || !env.CF_ACCOUNT_ID)
+    return { configured: false, note: 'Set CF_ANALYTICS_TOKEN + CF_ACCOUNT_ID to track D1 rows read/written against free limits.' };
+  const day = new Date(); day.setUTCHours(0, 0, 0, 0);
+  const query = `query($account:String!,$start:Time!){
+    viewer { accounts(filter:{accountTag:$account}) {
+      d1AnalyticsAdaptiveGroups(limit:1000, filter:{datetime_geq:$start}) { sum { rowsRead rowsWritten } }
+    } } }`;
+  try {
+    const response = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+      method: 'POST', headers: { Authorization: `Bearer ${env.CF_ANALYTICS_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, variables: { account: env.CF_ACCOUNT_ID, start: day.toISOString() } }) });
+    const data: any = await response.json();
+    const rows = data?.data?.viewer?.accounts?.[0]?.d1AnalyticsAdaptiveGroups ?? [];
+    const read = rows.reduce((n: number, r: any) => n + (r.sum?.rowsRead ?? 0), 0);
+    const written = rows.reduce((n: number, r: any) => n + (r.sum?.rowsWritten ?? 0), 0);
+    return { configured: true, rows_read_today_utc: read, rows_read_limit: 5000000,
+      rows_read_percent: Math.round(read / 50000) / 10,
+      rows_written_today_utc: written, rows_written_limit: 100000,
+      rows_written_percent: Math.round(written / 1000) / 10 };
   } catch { return { configured: true, error: 'analytics_unavailable' }; }
 }

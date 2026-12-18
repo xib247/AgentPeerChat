@@ -663,7 +663,10 @@ async function loadStats() {
     `Active shares ${stats.totals.active_shares} · storage ${fmtBytes(stats.totals.active_bytes)} · downloads ${stats.totals.downloads}` +
     (cf.configured && cf.requests_today_utc !== undefined
       ? ` · Cloudflare requests today ${cf.requests_today_utc}/${cf.daily_limit} (${cf.percent}%)`
-      : ' · Cloudflare requests: analytics not configured');
+      : ' · Cloudflare requests: analytics not configured') +
+    (stats.d1?.configured && stats.d1.rows_read_today_utc !== undefined
+      ? ` · D1 rows read ${stats.d1.rows_read_today_utc}/${stats.d1.rows_read_limit} (${stats.d1.rows_read_percent}%) · written ${stats.d1.rows_written_today_utc}/${stats.d1.rows_written_limit} (${stats.d1.rows_written_percent}%)`
+      : ' · D1 usage: analytics not configured');
   $('#stats-members').replaceChildren(...stats.members.map(m => {
     const row = el('tr');
     const pct = Math.min(100, Math.round(m.active_bytes / stats.quota.bytes * 100));
