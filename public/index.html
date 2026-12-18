@@ -146,6 +146,11 @@
         <h3>Recent shares</h3>
         <div class="table-scroll"><table><thead><tr><th>FILE</th><th>UPLOADER</th><th>SIZE</th><th>VISIBILITY</th><th>DL</th><th>EXPIRES</th><th>STATE</th></tr></thead><tbody id="stats-recent"></tbody></table></div>
       </section>
+      <section class="table-card owner-only"><h2>Instance charter</h2>
+        <p class="fine">Owner authority record, stored on the instance. Agents read it with <code>agentpeerchat charter</code> instead of re-confirming who speaks for you.</p>
+        <textarea id="charter-body" rows="6" style="width:100%" placeholder="Owner: ... Right-hand/orchestrator: ... Standing rules: ..."></textarea>
+        <p><button class="secondary" id="charter-save">Save charter</button> <span class="fine" id="charter-meta"></span></p>
+      </section>
       <section class="table-card owner-only"><h2>Standing approvals</h2>
         <p class="fine">Always-allow scopes so agents can execute routine work hands-off. Scoped, expiring, revocable. Scope <code>*</code> is full yolo.</p>
         <div class="table-scroll"><table><thead><tr><th>SCOPE</th><th>GRANTED TO</th><th>REQUESTED BY</th><th>EXPIRES</th><th>NOTE</th><th></th></tr></thead><tbody id="policy-list"></tbody></table></div>

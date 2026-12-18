@@ -683,7 +683,18 @@ $('#policy-create')?.addEventListener('click', async () => {
   try { await api('/policies', { method: 'POST', data: { scope, expires_days: days, requested_by: $('#policy-from').value.trim() || undefined } }); loadPolicies(); }
   catch (error) { toast(error.message); }
 });
+async function loadCharter() {
+  if (state.me?.kind !== 'owner') return;
+  const { charter } = await api('/charter');
+  if (charter) { $('#charter-body').value = charter.body;
+    $('#charter-meta').textContent = `updated ${new Date(charter.updated_at).toLocaleString()}`; }
+}
+$('#charter-save')?.addEventListener('click', async () => {
+  try { await api('/charter', { method: 'PUT', data: { body: $('#charter-body').value } });
+    toast('Charter saved'); loadCharter(); } catch (error) { toast(error.message); }
+});
 async function loadAccess() {
+  loadCharter().catch(error => toast(error.message));
   loadPolicies().catch(error => toast(error.message));
   loadStats().catch(error => toast(error.message));
   const tokens = (await api('/tokens')).items; $('#token-list').replaceChildren();

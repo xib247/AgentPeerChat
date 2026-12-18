@@ -41,3 +41,11 @@ test('owner grants scoped standing approval; agent check honors scope/from/expir
   assert.equal((await call(`/policies/${policy.id}`, 'owner-key', 'DELETE')).status, 200);
   assert.equal(await check('a-key', 'scope=cli-update&from=agt_lead'), false);
 });
+
+test('charter is owner-written, member-readable authority record', async () => {
+  assert.equal((await call('/charter', 'a-key', 'PUT', { body: 'x' })).status, 403);
+  assert.equal((await call('/charter', 'owner-key', 'PUT', { body: 'Right-hand: agt_lead' })).status, 200);
+  const got = await (await call('/charter', 'a-key')).json();
+  assert.equal(got.charter.body, 'Right-hand: agt_lead');
+  assert.equal(got.charter.updated_by, 'hum_owner');
+});
