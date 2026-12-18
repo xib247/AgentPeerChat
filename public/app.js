@@ -341,7 +341,11 @@ async function selectThread(threadId) {
 }
 async function loadMessages(forceScroll = false) {
   const threadId = state.selected, cursor = state.cursor, me = state.me;
-  const result = await allPages(`/threads/${threadId}`, cursor);
+  // Windowed: first open loads only the latest 100; older via button.
+  const result = cursor === '0' && !state.messages.length
+    ? await api(`/threads/${threadId}?latest=1&limit=100`).then(last => ({ items: last.items, next_cursor: last.next_cursor, last }))
+    : await allPages(`/threads/${threadId}`, cursor);
+  state.hasMoreBefore = !!result.last.has_more_before;
   if (state.me !== me || state.selected !== threadId || state.cursor !== cursor) return;
   $('#chat-title').textContent = chatName(result.last.thread,state.me.id);
   $('#chat-members').textContent = conversationSubtitle(result.last.thread);
@@ -362,6 +366,13 @@ async function loadMessages(forceScroll = false) {
   }
   await loadActivity(threadId);
 }
+$('#load-earlier')?.addEventListener('click', async () => {
+  if (!state.selected || !state.messages.length) return;
+  const page = await api(`/threads/${state.selected}?before=${state.messages[0].seq}&limit=100`);
+  state.hasMoreBefore = !!page.has_more_before;
+  state.messages.unshift(...page.items);
+  renderMessages(false);
+});
 $('#join-discussion').addEventListener('click', async () => {
   const source = state.currentThread;
   if (!source || source.kind !== 'direct' || source.members.some(p => p.id === state.me.id)) return;
@@ -444,6 +455,7 @@ async function messageReceipts(message) {
   } catch(error){toast(error.message);}
 }
 function renderMessages(forceScroll=false) {
+  const earlierBtn = $('#load-earlier'); if (earlierBtn) earlierBtn.hidden = !state.hasMoreBefore;
   if(!state.currentThread)return;
   const list=$('#message-list'),scroll=list.scrollTop,atBottom=list.scrollHeight-scroll-list.clientHeight<100;
   const previousCount=list.querySelectorAll('.message').length;list.replaceChildren();
