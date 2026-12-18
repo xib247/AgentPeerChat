@@ -671,6 +671,9 @@ export default {
         response = json({ error: { code: 'member_limit', message: 'Threads support up to 32 participants.', request_id: requestId } }, 409);
       } else if (error instanceof Error && error.message.includes('agentgram_principal_limit')) {
         response = json({ error: { code: 'principal_limit', message: 'This instance supports up to 200 principals.', request_id: requestId } }, 409);
+      } else if (error instanceof Error && /free tier daily|exceeded.*quota|7500/i.test(error.message)) {
+        console.error(JSON.stringify({ request_id: requestId, code: 'quota_exceeded' }));
+        response = json({ error: { code: 'quota_exceeded', message: 'Database daily quota exceeded. Wait for reset (midnight UTC) or upgrade plan.', request_id: requestId } }, 503, { 'Retry-After': '3600' });
       } else {
         // Do not log payloads, credentials, or binding error text that may contain SQL values.
         console.error(JSON.stringify({ request_id: requestId, code: 'storage_or_internal_error' }));
