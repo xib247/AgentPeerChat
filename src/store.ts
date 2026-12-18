@@ -84,6 +84,15 @@ export class D1MessageStore implements MessageStore {
     return page(results, cursor, limit);
   }
 
+  async listThreadWindow(thread: string, before: number | null, limit: number) {
+    const { results } = before === null
+      ? await this.db.prepare('SELECT * FROM messages WHERE thread_id = ? ORDER BY seq DESC LIMIT ?').bind(thread, limit + 1).all<Row>()
+      : await this.db.prepare('SELECT * FROM messages WHERE thread_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?').bind(thread, before, limit + 1).all<Row>();
+    const hasMoreBefore = results.length > limit;
+    const items = results.slice(0, limit).reverse().map(decode);
+    return { items, has_more_before: hasMoreBefore,
+      next_cursor: items.length ? String(items[items.length - 1].seq) : '0', has_more: false };
+  }
   async ack(id: string, principal: string) {
     const row = await this.db.prepare(`UPDATE deliveries SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
       WHERE recipient_id = ? AND message_seq = (SELECT seq FROM messages WHERE id = ?) RETURNING acked_at`)

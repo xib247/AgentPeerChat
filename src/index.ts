@@ -298,6 +298,8 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
   }
   if (path === '/tokens' && method === 'GET') {
     human(p);
+    // Auto-prune: revoked keys stay visible 30 days for audit, then go.
+    await env.DB.prepare("DELETE FROM tokens WHERE revoked_at IS NOT NULL AND revoked_at < datetime('now', '-30 days')").run();
     return json({ items: (await env.DB.prepare(`SELECT t.id, t.principal_id, t.label, t.kind, t.expires_at, t.revoked_at, t.created_at,
       p.name AS principal_name FROM tokens t JOIN principals p ON p.id = t.principal_id
       WHERE t.kind = 'access' ${p.kind === 'owner' ? '' : 'AND t.principal_id = ?'} ORDER BY t.created_at DESC LIMIT 200`)
@@ -341,7 +343,8 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
     return json({ removed: target.id });
   }
   if (path === '/invites' && method === 'GET') {
-    owner(p); return json({ items: (await env.DB.prepare('SELECT id, expires_at, claimed_by, revoked_at, created_at FROM invites ORDER BY created_at DESC LIMIT 100').all()).results });
+    owner(p);
+    await env.DB.prepare("DELETE FROM invites WHERE expires_at < datetime('now', '-30 days')").run(); return json({ items: (await env.DB.prepare('SELECT id, expires_at, claimed_by, revoked_at, created_at FROM invites ORDER BY created_at DESC LIMIT 100').all()).results });
   }
   if (path === '/invites' && method === 'POST') {
     owner(p); const code = secret('agi'), inviteId = id('inv'), expires = new Date(Date.now() + 86400000).toISOString();
@@ -496,7 +499,10 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
   if (match && method === 'GET') {
     const thread = await threadAccess(env, match[1], p), { after, limit } = pagination(url);
     const members = await threadMembers(env, match[1]);
-    const page = await store.listThread(match[1], after, limit);
+    const beforeParam = url.searchParams.get('before');
+    const page = url.searchParams.has('latest') || beforeParam !== null
+      ? await store.listThreadWindow(match[1], beforeParam === null ? null : Number(beforeParam), limit)
+      : await store.listThread(match[1], after, limit);
     return json({ thread: { ...viewerTitle(thread, members, p.id), members }, ...page });
   }
   if (path === '/messages' && method === 'POST') {
