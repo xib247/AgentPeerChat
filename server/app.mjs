@@ -19,7 +19,10 @@ export async function createApplication({ worker, databasePath, setupSecret, pub
   const path = resolve(databasePath); await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const database = new SQLiteDatabase(path); await chmod(path, 0o600);
   try { await database.migrate(resolve(migrationsDirectory)); } catch (error) { database.close(); throw error; }
-  const environment = { DB: database, SETUP_SECRET: setupSecret, FILES: new LocalFileStore(filesDirectory ?? join(dirname(path), 'files')), ASSETS: { async fetch(request) {
+  const environment = { DB: database, SETUP_SECRET: setupSecret,
+    FILE_QUOTA_BYTES: process.env.FILE_QUOTA_BYTES, FILE_QUOTA_SHARES: process.env.FILE_QUOTA_SHARES,
+    CF_ANALYTICS_TOKEN: process.env.CF_ANALYTICS_TOKEN, CF_ACCOUNT_ID: process.env.CF_ACCOUNT_ID,
+    CF_WORKER_NAME: process.env.CF_WORKER_NAME, FILES: new LocalFileStore(filesDirectory ?? join(dirname(path), 'files')), ASSETS: { async fetch(request) {
     if (!['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed.', { status: 405 });
     const pathname = new URL(request.url).pathname;
     const name = pathname === '/' ? 'index.html' : pathname.slice(1);

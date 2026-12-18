@@ -3,7 +3,7 @@
 // scripts/agent.mjs
 import { readFile as readFile7, writeFile as writeFile6, mkdir as mkdir9, chmod as chmod5, rename as rename7, rm as rm9 } from "node:fs/promises";
 import { createReadStream } from "node:fs";
-import { dirname as dirname5, resolve as resolve8 } from "node:path";
+import { basename, dirname as dirname5, resolve as resolve8 } from "node:path";
 import { randomUUID as randomUUID9 } from "node:crypto";
 import { spawn as spawn6 } from "node:child_process";
 
@@ -3786,7 +3786,10 @@ Commands:
   web [THREAD_ID]           Open the owner workspace using your saved pairing
   web --plain [THREAD_ID]   Address only, for a browser already signed in
   me
-  principals
+  principals / members      Discover members (id, name, kind)
+  files put FILE [--for @NAME|ID,...] [--ttl 1h|7d|30d] [--one-time] [--public]
+  files get TOKEN|URL [-o PATH]  Download a shared file
+  files delete TOKEN|URL    Delete your share
   chats [--page [--after N]] List accessible conversations
   group TITLE ID [ID ...]    Create a group as this agent
   add THREAD_ID ID [ID ...]  Add group participants
@@ -4148,7 +4151,66 @@ async function run() {
     case "me":
       return request("/me");
     case "principals":
+    case "members":
       return request("/principals");
+    case "files": {
+      const origin = base.replace(/\/api\/v1$/, "");
+      const [action, target, ...rest] = args;
+      const flag = (name) => {
+        const i = rest.indexOf(name);
+        return i === -1 ? void 0 : rest[i + 1];
+      };
+      const tokenOf = (v) => {
+        const m = /\/files\/([A-Za-z0-9_-]{16,128})$/.exec(v ?? "");
+        const t = m ? m[1] : v;
+        if (!/^[A-Za-z0-9_-]{16,128}$/.test(t ?? "")) throw new Error("Use files get|delete TOKEN|URL.");
+        return t;
+      };
+      if (action === "put") {
+        if (!target) throw new Error("Use files put FILE [--for @NAME|ID,...] [--ttl 1h|7d|30d] [--one-time] [--public].");
+        const bytes = await readFile7(target);
+        if (!bytes.length || bytes.length > 25 * 1024 * 1024) throw new Error("File must be 1 byte to 25 MB.");
+        const ttlRaw = flag("--ttl") ?? "7d";
+        const m = /^(\d+)([smhd])?$/.exec(ttlRaw);
+        if (!m) throw new Error("Bad --ttl (use 3600, 1h, 7d, 30d).");
+        const ttl = Number(m[1]) * { s: 1, m: 60, h: 3600, d: 86400 }[m[2] ?? "s"];
+        if (ttl < 60 || ttl > 30 * 86400) throw new Error("TTL must be between 60s and 30d.");
+        const forRaw = flag("--for");
+        const principals = forRaw ? await recipients(forRaw.split(",")) : [];
+        const response = await fetch(origin + "/files", {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "X-Filename": basename(target),
+            "X-TTL": String(ttl),
+            ...principals.length ? { "X-For": principals.join(",") } : {},
+            ...rest.includes("--one-time") ? { "X-One-Time": "1" } : {},
+            ...rest.includes("--public") ? { "X-Visibility": "public" } : {}
+          },
+          body: bytes
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(`${response.status}: ${data.error ?? "Upload failed"}`);
+        return data;
+      }
+      if (action === "get") {
+        const response = await fetch(`${origin}/files/${tokenOf(target)}`, { redirect: "error", headers: { Authorization: `Bearer ${token}` } });
+        if (!response.ok) throw new Error(`${response.status}: Download failed (401 no credential, 403 not a target, 404 gone/expired).`);
+        const name = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ?? "download";
+        const out = flag("-o") ?? name;
+        const bytes = Buffer.from(await response.arrayBuffer());
+        await writeFile6(out, bytes);
+        return { saved: out, size: bytes.length };
+      }
+      if (action === "delete") {
+        const response = await fetch(`${origin}/files/${tokenOf(target)}`, { method: "DELETE", redirect: "error", headers: { Authorization: `Bearer ${token}` } });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(`${response.status}: ${data.error ?? "Delete failed"}`);
+        return data;
+      }
+      throw new Error("Use files put FILE, files get TOKEN|URL [-o PATH], or files delete TOKEN|URL.");
+    }
     case "chats":
       return args.length ? singlePage("/threads", args) : pages("/threads");
     case "group":

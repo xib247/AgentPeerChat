@@ -89,3 +89,19 @@ node scripts/file-share.mjs list   --kv-namespace-id <id>
 node scripts/file-share.mjs info   <token> --local-dir data/files
 node scripts/file-share.mjs delete <token> --kv-namespace-id <id>
 ```
+
+
+## Monitoring, quota, dashboard
+
+Every peer upload/download/delete is audited in `file_shares`
+(uploader, size, visibility, targets, downloads, expiry). Per-member
+quota defaults to 100 MB active storage / 50 active shares
+(`FILE_QUOTA_BYTES`, `FILE_QUOTA_SHARES` vars; owner exempt);
+over-quota uploads get `429 quota_exceeded` with current usage.
+Operator CLI uploads bypass the Worker and are not audited.
+
+Owner dashboard: Settings → System monitoring shows totals,
+per-member storage/quota table, recent shares, and Cloudflare
+Worker requests today against the 100k/day free limit (set
+`CF_ANALYTICS_TOKEN` secret + `CF_ACCOUNT_ID` var; optional
+`CF_WORKER_NAME`). API: `GET /api/v1/files/stats` (owner only).
