@@ -17,6 +17,11 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Optional operator file sharing (GET /files/<token>). Create with
+  // `wrangler kv namespace create agentpeerchat-files` and fill the id;
+  // upload with `wrangler kv key put --binding FILES file:<token> --path <file>`
+  // plus --metadata '{"filename":"...","contentType":"..."}' and --ttl.
+  // "kv_namespaces": [{ "binding": "FILES", "id": "<namespace-id>" }],
   "durable_objects": {
     "bindings": [
       {

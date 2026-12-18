@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir, chmod } from 'node:fs/promises';
 import { resolve, dirname, join } from 'node:path';
 import { SQLiteDatabase } from './sqlite.mjs';
+import { LocalFileStore } from './files.mjs';
 const types = { '.tgz': 'application/gzip', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8', '.webmanifest':'application/manifest+json; charset=utf-8', '.png':'image/png', '.md': 'text/plain; charset=utf-8' };
 function readBody(request) {
   return new Promise((resolveBody, reject) => {
@@ -10,7 +11,7 @@ function readBody(request) {
     request.on('data', data); request.once('end', () => resolveBody(Buffer.concat(chunks))); request.once('error', reject);
   });
 }
-export async function createApplication({ worker, databasePath, setupSecret, publicUrl, assetsDirectory, migrationsDirectory }) {
+export async function createApplication({ worker, databasePath, setupSecret, publicUrl, assetsDirectory, migrationsDirectory, filesDirectory }) {
   const origin = new URL(publicUrl);
   if (origin.pathname !== '/' || origin.username || origin.password || origin.search || origin.hash || !['http:', 'https:'].includes(origin.protocol)) throw new Error('AGENTPEERCHAT_PUBLIC_URL must be an HTTP(S) origin without a path or credentials.');
   if (origin.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname)) throw new Error('Use HTTPS for a public server; terminate TLS at your reverse proxy.');
@@ -18,7 +19,7 @@ export async function createApplication({ worker, databasePath, setupSecret, pub
   const path = resolve(databasePath); await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const database = new SQLiteDatabase(path); await chmod(path, 0o600);
   try { await database.migrate(resolve(migrationsDirectory)); } catch (error) { database.close(); throw error; }
-  const environment = { DB: database, SETUP_SECRET: setupSecret, ASSETS: { async fetch(request) {
+  const environment = { DB: database, SETUP_SECRET: setupSecret, FILES: new LocalFileStore(filesDirectory ?? join(dirname(path), 'files')), ASSETS: { async fetch(request) {
     if (!['GET', 'HEAD'].includes(request.method)) return new Response('Method not allowed.', { status: 405 });
     const pathname = new URL(request.url).pathname;
     const name = pathname === '/' ? 'index.html' : pathname.slice(1);
