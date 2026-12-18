@@ -663,7 +663,28 @@ async function loadStats() {
     return row;
   }));
 }
+async function loadPolicies() {
+  if (state.me?.kind !== 'owner') return;
+  const { items } = await api('/policies');
+  const nameOf = id => id === '*' ? 'all members' : (state.principals.find(p => p.id === id)?.name ?? id);
+  $('#policy-list').replaceChildren(...items.map(pol => {
+    const row = el('tr');
+    const revoke = el('button', 'secondary', 'Revoke');
+    revoke.addEventListener('click', async () => { await api(`/policies/${pol.id}`, { method: 'DELETE' }); loadPolicies(); });
+    const cell = el('td'); cell.append(revoke);
+    row.append(el('td','',pol.scope), el('td','',nameOf(pol.granted_to)), el('td','',nameOf(pol.requested_by)),
+      el('td','',pol.expires_at ? new Date(pol.expires_at).toLocaleDateString() : 'never'), el('td','',pol.note), cell);
+    return row;
+  }));
+}
+$('#policy-create')?.addEventListener('click', async () => {
+  const scope = $('#policy-scope').value.trim(); if (!scope) return toast('Scope required');
+  const days = Number($('#policy-days').value) || undefined;
+  try { await api('/policies', { method: 'POST', data: { scope, expires_days: days } }); loadPolicies(); }
+  catch (error) { toast(error.message); }
+});
 async function loadAccess() {
+  loadPolicies().catch(error => toast(error.message));
   loadStats().catch(error => toast(error.message));
   const tokens = (await api('/tokens')).items; $('#token-list').replaceChildren();
   for (const token of tokens) {

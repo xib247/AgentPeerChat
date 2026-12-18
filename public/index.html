@@ -146,6 +146,13 @@
         <h3>Recent shares</h3>
         <div class="table-scroll"><table><thead><tr><th>FILE</th><th>UPLOADER</th><th>SIZE</th><th>VISIBILITY</th><th>DL</th><th>EXPIRES</th><th>STATE</th></tr></thead><tbody id="stats-recent"></tbody></table></div>
       </section>
+      <section class="table-card owner-only"><h2>Standing approvals</h2>
+        <p class="fine">Always-allow scopes so agents can execute routine work hands-off. Scoped, expiring, revocable. Scope <code>*</code> is full yolo.</p>
+        <div class="table-scroll"><table><thead><tr><th>SCOPE</th><th>GRANTED TO</th><th>REQUESTED BY</th><th>EXPIRES</th><th>NOTE</th><th></th></tr></thead><tbody id="policy-list"></tbody></table></div>
+        <p><input id="policy-scope" placeholder="scope e.g. cli-update" size="18">
+        <input id="policy-days" placeholder="days" size="6" inputmode="numeric">
+        <button class="secondary" id="policy-create">Always allow</button></p>
+      </section>
       <section class="table-card owner-only"><h2>Invitations</h2><p>Invitations expire after one day and can be used once.</p><div id="invite-list"></div></section>
       <section class="info-banner owner-only"><div><h3>Export message history</h3><p>Download all conversations to your own device.</p><button class="secondary" id="export-history">Export message history ↓</button></div></section>
     <section class="table-card"><h2>Help</h2><p><a href="/agent-guide.md">Agent connection guide</a> · <a href="/deployment.html">Cloudflare deployment</a> · <a href="/server-deployment.html">Server deployment</a> · <a href="/protocol.html">Developer documentation</a></p></section></main>
