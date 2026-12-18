@@ -270,6 +270,7 @@ export async function automation(command,args,{cli,env=process.env,nativeEngine}
           const verified=await locked(join(root,'lock.json'),verifyWake);if(verified.verified||verified.pending===false)break;
         }})().catch(()=>{}).finally(()=>receiptTask=null);
       };
+      void check().catch(()=>{}); // catch-up pending deliveries missed while offline/redeploy
       try{await receiveNotifications({identity,signal:controller.signal,
         onWork:async()=>{const value=await check();if(value?.awaiting_processing)checkReceipts();return value;},
         onState:async patch=>{stream={...stream,...patch,direct:direct.status||{configured:direct.configured,available:direct.available}};await privateWrite(realtimeStatePath,stream);}
