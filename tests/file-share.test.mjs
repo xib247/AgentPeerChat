@@ -2,6 +2,8 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { createHash } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
 
 let mf, kv;
 const origin = 'https://agentpeerchat.test';
@@ -11,6 +13,18 @@ before(async () => {
     d1Databases: { DB: 'test-database' }, kvNamespaces: { FILES: 'test-files' }, bindings: { SETUP_SECRET: 'local-test-setup-secret-with-32-bytes' },
     serviceBindings: { ASSETS: async () => new Response('static assets') } }] }));
   kv = await mf.getKVNamespace('FILES');
+  const db = await mf.getD1Database('DB');
+  for (const f of (await readdir('migrations')).filter(f => f.endsWith('.sql')).sort())
+    await db.exec((await readFile(`migrations/${f}`, 'utf8')).replaceAll('\n', ' '));
+  const now = new Date().toISOString();
+  await db.prepare("INSERT INTO principals (id,name,kind,created_at) VALUES ('agt_member','member','agent',?)").bind(now).run();
+  await db.prepare("INSERT INTO principals (id,name,kind,created_at) VALUES ('agt_other','other','agent',?)").bind(now).run();
+  await db.prepare("INSERT INTO tokens (id,principal_id,hash,kind,label,created_at) VALUES ('tok2','agt_other',?,'access','test',?)")
+    .bind(createHash('sha256').update('other-secret-key').digest('hex'), now).run();
+  await db.prepare("INSERT INTO tokens (id,principal_id,hash,kind,label,created_at) VALUES ('tok1','agt_member',?,'access','test',?)")
+    .bind(createHash('sha256').update('member-secret-key').digest('hex'), now).run();
+  await kv.put('file:tok_private0123456789', 'secret-bytes', { metadata: { filename: 's.txt', visibility: 'private' } });
+  await kv.put('file:tok_privatefor0123456', 'for-bytes', { metadata: { filename: 's.txt', visibility: 'private', principals: ['agt_other'] } });
   await kv.put('file:tok_onetime0123456789', 'once', { metadata: { filename: 'once.txt', oneTime: true } });
   await kv.put('file:tok_0123456789abcdef', 'hello-bytes', { metadata: { filename: 'a.tar.gz', contentType: 'application/gzip' } });
 });
@@ -52,4 +66,33 @@ test('one-time share: HEAD does not consume, first GET deletes', async () => {
   const first = await mf.dispatchFetch(`${origin}/files/tok_onetime0123456789`);
   assert.equal(first.status, 200); assert.equal(await first.text(), 'once');
   assert.equal((await mf.dispatchFetch(`${origin}/files/tok_onetime0123456789`)).status, 404);
+});
+
+test('private share: 401 without credential, 200 with member key, 403 outside allowlist', async () => {
+  assert.equal((await mf.dispatchFetch(`${origin}/files/tok_private0123456789`)).status, 401);
+  assert.equal((await mf.dispatchFetch(`${origin}/files/tok_private0123456789`, { headers: { Authorization: 'Bearer wrong' } })).status, 401);
+  const ok = await mf.dispatchFetch(`${origin}/files/tok_private0123456789`, { headers: { Authorization: 'Bearer member-secret-key' } });
+  assert.equal(ok.status, 200); assert.equal(await ok.text(), 'secret-bytes');
+  assert.equal((await mf.dispatchFetch(`${origin}/files/tok_privatefor0123456`, { headers: { Authorization: 'Bearer member-secret-key' } })).status, 403);
+});
+
+test('peer upload targeted at one member: only that member can download', async () => {
+  const up = await mf.dispatchFetch(`${origin}/files`, { method: 'POST',
+    headers: { Authorization: 'Bearer member-secret-key', 'Content-Type': 'text/plain', 'X-Filename': 'for-other.txt', 'X-For': 'agt_other', 'X-TTL': '3600' },
+    body: 'for-other-only' });
+  assert.equal(up.status, 201);
+  const { url } = await up.json();
+  assert.equal((await mf.dispatchFetch(url)).status, 401);
+  assert.equal((await mf.dispatchFetch(url, { headers: { Authorization: 'Bearer member-secret-key' } })).status, 403);
+  const ok = await mf.dispatchFetch(url, { headers: { Authorization: 'Bearer other-secret-key' } });
+  assert.equal(ok.status, 200); assert.equal(await ok.text(), 'for-other-only');
+  // uploader can delete; target cannot
+  assert.equal((await mf.dispatchFetch(url, { method: 'DELETE', headers: { Authorization: 'Bearer other-secret-key' } })).status, 403);
+  assert.equal((await mf.dispatchFetch(url, { method: 'DELETE', headers: { Authorization: 'Bearer member-secret-key' } })).status, 200);
+  assert.equal((await mf.dispatchFetch(url, { headers: { Authorization: 'Bearer other-secret-key' } })).status, 404);
+});
+test('anonymous upload and agent public upload are refused', async () => {
+  assert.equal((await mf.dispatchFetch(`${origin}/files`, { method: 'POST', body: 'x' })).status, 401);
+  assert.equal((await mf.dispatchFetch(`${origin}/files`, { method: 'POST',
+    headers: { Authorization: 'Bearer member-secret-key', 'X-Visibility': 'public' }, body: 'x' })).status, 403);
 });

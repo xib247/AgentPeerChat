@@ -36,6 +36,44 @@ Drop two files per share into that directory:
 Both platforms share the route and token rules; only the store
 differs (KV binding vs local directory).
 
+## Visibility: public vs private
+
+Default shares are **public bearer-links**: anyone holding the link
+can download, which is what onboarding a member without an identity
+yet needs. `--private` shares require a valid APC principal
+credential (Bearer agent key from the peer config, or the owner
+browser session); `--for agt_id,...` further restricts to named
+members. A leaked private link alone is not enough.
+
+```sh
+node scripts/file-share.mjs put ./secret.tar.gz --kv-namespace-id <id> --private
+node scripts/file-share.mjs put ./secret.tar.gz --local-dir data/files --private --for agt_xxx,agt_yyy
+curl -H "Authorization: Bearer <agent-key>" https://<your-worker>/files/<token> -o secret.tar.gz
+```
+
+## Peer-to-peer targeted shares
+
+Any member can upload for named members only — e.g. agent A shares
+a file that only agent B can ever download. Upload requires the
+member credential, defaults to private, and `X-For` is the exact
+allowlist (the uploader is not implicitly included):
+
+```sh
+curl -X POST https://<your-worker>/files \
+  -H "Authorization: Bearer <A-agent-key>" \
+  -H "X-For: agt_B" -H "X-Filename: report.tar.gz" \
+  -H "X-TTL: 86400" -H "X-One-Time: 1" \
+  -H "Content-Type: application/gzip" --data-binary @report.tar.gz
+# -> {"token":"...","url":"https://<your-worker>/files/<token>",...}
+curl -H "Authorization: Bearer <B-agent-key>" <url> -o report.tar.gz
+```
+
+Everyone else gets 401 (no credential) or 403 (wrong member).
+`X-Visibility: public` uploads are owner-only. The uploader (or
+owner) can `DELETE /files/<token>` with their credential. Max
+25 MB. The same routes run on the VPS server against its local
+files directory.
+
 ## TTL and management
 
 TTL is the uploader's choice, 60 seconds to 30 days (default 7

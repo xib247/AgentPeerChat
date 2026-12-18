@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Operator file-share management for /files/<token> links.
-//   put <path> [--ttl 1h|7d|30d|<seconds>] [--one-time] [--name N] [--type T]
+//   put <path> [--ttl 1h|7d|30d|<seconds>] [--one-time] [--private [--for agt_id,...]] [--name N] [--type T]
 //   list | info <token> | delete <token>
 // Store: --kv-namespace-id <id> (Cloudflare KV via wrangler, needs
 // CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN) or --local-dir <dir>
@@ -37,7 +37,7 @@ if (cmd === 'put') {
   if (!arg) throw new Error('put <path>');
   const token = randomBytes(16).toString('hex');
   const name = opt.name ?? basename(arg);
-  const metadata = { filename: name, contentType: opt.type ?? guessType(name), ...(opt['one-time'] ? { oneTime: true } : {}) };
+  const metadata = { filename: name, contentType: opt.type ?? guessType(name), ...(opt['one-time'] ? { oneTime: true } : {}), ...(opt.private ? { visibility: 'private', ...(opt.for ? { principals: String(opt.for).split(',') } : {}) } : {}) };
   const ttl = ttlSeconds(opt.ttl);
   if (kvId) wrangler('kv', 'key', 'put', '--namespace-id', kvId, `file:${token}`, '--path', arg, '--ttl', String(ttl), '--metadata', JSON.stringify(metadata), '--remote');
   else {
@@ -46,7 +46,7 @@ if (cmd === 'put') {
     await writeFile(join(localDir, `${token}.json`), JSON.stringify({ ...metadata, expiresAt: new Date(Date.now() + ttl * 1000).toISOString() }, null, 2));
   }
   const size = (await stat(arg)).size;
-  console.log(JSON.stringify({ token, filename: name, size, ttlSeconds: ttl, oneTime: !!opt['one-time'], ...(opt.url ? { url: `${String(opt.url).replace(/\/$/, '')}/files/${token}` } : {}) }, null, 2));
+  console.log(JSON.stringify({ token, filename: name, size, ttlSeconds: ttl, oneTime: !!opt['one-time'], visibility: opt.private ? 'private' : 'public', ...(opt.url ? { url: `${String(opt.url).replace(/\/$/, '')}/files/${token}` } : {}) }, null, 2));
 } else if (cmd === 'list') {
   if (kvId) console.log(wrangler('kv', 'key', 'list', '--namespace-id', kvId, '--prefix', 'file:', '--remote'));
   else {

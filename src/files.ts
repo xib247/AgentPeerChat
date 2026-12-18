@@ -1,21 +1,52 @@
-// Operator-shared files in KV. Upload is operator-side only
-// (wrangler kv key put with metadata + expirationTtl); this route is
-// download-only for whoever holds the unguessable token link.
-// Key: file:<token>; metadata: { filename, contentType, oneTime? }. oneTime shares are
-// deleted after the first successful GET (HEAD does not consume).
+// Shared files: public bearer-link or private member-only.
+// Key: file:<token>; metadata: { filename, contentType, oneTime?,
+// visibility?, principals?, uploader? }.
+// - GET /files/<token>          download (private: APC credential
+//                               required, principals allowlist enforced)
+// - POST /files                 authenticated upload; private by
+//                               default, X-For: agt_id,... targets named
+//                               members only; X-Visibility: public is
+//                               owner-only; X-TTL seconds 60..30d
+//                               (default 7d); X-One-Time: 1
+// - DELETE /files/<token>       uploader or owner only
+// Operator upload without the endpoint: scripts/file-share.mjs.
+// oneTime shares delete after first successful GET (HEAD free).
 import type { Env } from './types';
+import { authenticate } from './security';
 
 const TOKEN = /^[A-Za-z0-9_-]{16,128}$/;
+const MAX_BYTES = 25 * 1024 * 1024;
+type Meta = { filename?: string; contentType?: string; oneTime?: boolean; visibility?: string; principals?: string[]; uploader?: string };
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
-export async function fileDownload(request: Request, env: Env, url: URL, ctx?: ExecutionContext): Promise<Response> {
-  if (request.method !== 'GET' && request.method !== 'HEAD')
-    return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
+async function identity(request: Request, env: Env) {
+  try { return await authenticate(request, env); } catch { return null; }
+}
+
+export async function fileRoutes(request: Request, env: Env, url: URL, ctx?: ExecutionContext): Promise<Response> {
   if (!env.FILES) return new Response('File sharing is not configured on this instance.', { status: 404 });
+  if (url.pathname === '/files' && request.method === 'POST') return upload(request, env, url);
   const token = url.pathname.slice('/files/'.length);
   if (!TOKEN.test(token)) return new Response('Not found', { status: 404 });
-  const { value, metadata } = await env.FILES.getWithMetadata<{ filename?: string; contentType?: string; oneTime?: boolean }>(
-    `file:${token}`, 'arrayBuffer');
+  if (request.method === 'DELETE') {
+    const who = await identity(request, env);
+    if (!who) return json({ error: 'unauthorized' }, 401);
+    const { value, metadata } = await env.FILES.getWithMetadata<Meta>(`file:${token}`, 'arrayBuffer');
+    if (!value) return json({ error: 'not_found' }, 404);
+    if (who.principal.kind !== 'owner' && metadata?.uploader !== who.principal.id) return json({ error: 'forbidden' }, 403);
+    await env.FILES.delete(`file:${token}`);
+    return json({ deleted: token });
+  }
+  if (request.method !== 'GET' && request.method !== 'HEAD')
+    return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD, POST, DELETE' } });
+  const { value, metadata } = await env.FILES.getWithMetadata<Meta>(`file:${token}`, 'arrayBuffer');
   if (!value) return new Response('Not found', { status: 404 });
+  if (metadata?.visibility === 'private') {
+    const who = await identity(request, env);
+    if (!who) return new Response('Unauthorized', { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } });
+    if (metadata.principals?.length && !metadata.principals.includes(who.principal.id))
+      return new Response('Forbidden', { status: 403 });
+  }
   if (metadata?.oneTime && request.method === 'GET') {
     // Body is already in memory; delete before responding so the link
     // is dead by the time the download completes. KV is eventually
@@ -32,4 +63,29 @@ export async function fileDownload(request: Request, env: Env, url: URL, ctx?: E
       'Cache-Control': 'private, no-store',
     },
   });
+}
+
+async function upload(request: Request, env: Env, url: URL): Promise<Response> {
+  const who = await identity(request, env);
+  if (!who) return json({ error: 'unauthorized' }, 401);
+  const visibility = request.headers.get('x-visibility') ?? 'private';
+  if (!['private', 'public'].includes(visibility)) return json({ error: 'bad_visibility' }, 400);
+  if (visibility === 'public' && who.principal.kind !== 'owner') return json({ error: 'public_is_owner_only' }, 403);
+  const ttl = Number(request.headers.get('x-ttl') ?? 7 * 86400);
+  if (!Number.isInteger(ttl) || ttl < 60 || ttl > 30 * 86400) return json({ error: 'ttl_must_be_60_to_2592000' }, 400);
+  const principals = (request.headers.get('x-for') ?? '').split(',').map(s => s.trim()).filter(Boolean);
+  if (principals.some(p => !/^[A-Za-z0-9_-]{3,128}$/.test(p))) return json({ error: 'bad_x_for' }, 400);
+  const body = await request.arrayBuffer();
+  if (!body.byteLength) return json({ error: 'empty_body' }, 400);
+  if (body.byteLength > MAX_BYTES) return json({ error: 'too_large_max_25mb' }, 413);
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  const metadata: Meta = {
+    filename: (request.headers.get('x-filename') || 'download').slice(0, 200),
+    contentType: request.headers.get('content-type') || 'application/octet-stream',
+    visibility, uploader: who.principal.id,
+    ...(principals.length ? { principals } : {}),
+    ...(request.headers.get('x-one-time') === '1' ? { oneTime: true } : {}),
+  };
+  await env.FILES!.put(`file:${token}`, body, { metadata, expirationTtl: ttl });
+  return json({ token, url: `${url.origin}/files/${token}`, visibility, principals, ttlSeconds: ttl, oneTime: !!metadata.oneTime }, 201);
 }
