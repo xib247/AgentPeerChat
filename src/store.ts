@@ -75,7 +75,7 @@ export class D1MessageStore implements MessageStore {
   async listInbox(principal: string, cursor: number, limit: number, includeAcked: boolean) {
     const { results } = await this.db.prepare(`SELECT m.*, d.acked_at FROM deliveries d
       JOIN messages m ON m.seq = d.message_seq
-      WHERE d.recipient_id = ? AND d.message_seq > ? ${includeAcked ? '' : 'AND d.acked_at IS NULL'}
+      WHERE d.recipient_id = ? AND d.message_seq > ? ${includeAcked ? '' : 'AND d.acked_at IS NULL AND d.parked_at IS NULL'}
       ORDER BY d.message_seq ASC LIMIT ?`).bind(principal, cursor, limit + 1).all<Row>();
     return page(results, cursor, limit);
   }
@@ -100,5 +100,11 @@ export class D1MessageStore implements MessageStore {
       WHERE recipient_id = ? AND message_seq = (SELECT seq FROM messages WHERE id = ?) RETURNING acked_at`)
       .bind(principal, id).first<{ acked_at: string }>();
     return row?.acked_at ?? null;
+  }
+  async park(id: string, principal: string) {
+    const row = await this.db.prepare(`UPDATE deliveries SET parked_at = COALESCE(parked_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      WHERE recipient_id = ? AND acked_at IS NULL AND message_seq = (SELECT seq FROM messages WHERE id = ?) RETURNING parked_at`)
+      .bind(principal, id).first<{ parked_at: string }>();
+    return row?.parked_at ?? null;
   }
 }
