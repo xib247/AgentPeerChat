@@ -550,8 +550,13 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
     if (p.kind === 'agent') await recordInboxCheck(env, p.id);
     return json(inbox);
   }
-  match = /^\/messages\/([^/]+)(\/ack)?$/.exec(path);
+  match = /^\/messages\/([^/]+)(\/(?:ack|park))?$/.exec(path);
   if (match) {
+    if (match[2] === '/park' && method === 'POST') {
+      const parkedAt = await store.park(match[1], p.id);
+      if (!parkedAt) fail(404, 'not_found', 'Message was not delivered to you.');
+      return json({ message_id: match[1], parked_at: parkedAt, status: 'needs_inspection' });
+    }
     if (match[2] && method === 'POST') {
       const ackedAt = await store.ack(match[1], p.id);
       if (!ackedAt) fail(404, 'not_found', 'Message was not delivered to you.');
