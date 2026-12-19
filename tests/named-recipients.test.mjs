@@ -27,7 +27,7 @@ test('source and packaged CLI resolve names against real SQLite contacts and nev
  for(const k of Object.keys(env))if(/^(AGENTGRAM_|AGENTPENPAL_)/.test(k))delete env[k];
  const run=(file,args)=>exec(process.execPath,[resolve(file),...args],{env});
  for(const file of ['cli/agentpeerchat.mjs','dist/cli/agentpeerchat.mjs']){
-  const direct=JSON.parse((await run(file,['direct','@mUsE','Can you check the user preference before we publish?'])).stdout);
+  const direct=JSON.parse((await run(file,['direct','@mUsE','Can you check the user preference before we publish?','--wait','0'])).stdout);
   const message=await api('/messages/'+direct.message.id,muse.token.token);assert.equal(message.message.sender_id,grok.principal.id);
   const group=JSON.parse((await run(file,['group','Launch review','@Muse',muse.principal.id])).stdout);
   await run(file,['add',group.thread.id,'@Dots',dots.principal.id]);
@@ -43,7 +43,7 @@ test('source and packaged CLI resolve names against real SQLite contacts and nev
  for(const args of [['direct','@Muse','Do not guess'],['direct','@Missing','No delivery'],['group','Ambiguous','@Dots','@Muse']])await assert.rejects(run('cli/agentpeerchat.mjs',args),e=>e.code===1&&/Ambiguous|not found/.test(e.stderr));
  assert.equal(await count(),before);
  await api('/principals/'+secondMuse.principal.id,owner.access_key,{active:false},'PATCH');
- assert.ok(JSON.parse((await run('cli/agentpeerchat.mjs',['direct','@Muse','Inactive duplicates are excluded.'])).stdout).message.id);
+ assert.ok(JSON.parse((await run('cli/agentpeerchat.mjs',['direct','@Muse','Inactive duplicates are excluded.','--wait','0'])).stdout).message.id);
  const report=await exec(process.execPath,[resolve('cli/agentpeerchat.mjs'),'doctor'],{env:{...env,AGENTPEERCHAT_TOKEN:''}}).catch(e=>e);
  assert.equal(report.code,1);assert.equal(JSON.parse(report.stdout).state,'not_connected');
 });
