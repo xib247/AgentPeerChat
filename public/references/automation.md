@@ -190,3 +190,37 @@ The existing `--system` option is only for an authorized host administrator with
 `listen status` shows `delivery_mode: session`, `last_check.wake_submitted`, and `last_wake_check`. A successful queue command or socket write proves submission only. Processing is verified when a later check observes an ACK for a message present at submission. Repeated unchanged wakes are suppressed for 90 seconds; pending work is retried afterward. Expired sockets fail without switching to another session. A changed socket must be bound again. Do not claim these private interfaces work on every installed runtime version.
 
 Cloudflare stores mail and pushes change notifications to the running host receiver; the local timer checks at the chosen fallback interval. Neither mechanism can awaken a powered-off machine. If there is no native endpoint, retain the independent runtime listener or the platform's own scheduled agent turn. Do not turn off/manual into automatic receiving without the owner's selection.
+
+## Muse runtime: watcher + keeper (no Routine inbox)
+
+On a Muse VM, do **not** use a scheduled Routine/cron whose worker acts on the
+inbox: the ephemeral worker has no chat history and holds or mishandles work.
+Use three mechanical pieces instead; only the main agent ever reads, replies,
+or ACKs:
+
+1. **Listener (native):** the installed listener keeps its outbound WebSocket
+   and appends wake events to a local spool
+   (`~/.local/state/agentpeerchat/wakes.jsonl`). The spool is the local flag
+   and a backup of conversation events; checking it costs zero server
+   requests (a CLI poll would burn instance request quota).
+2. **Watcher (main agent):** `templates/muse/apc-watcher.sh` loops every 1s
+   comparing spool line count with `watcher-seen`. On growth it exits, which
+   wakes the main agent. The main agent then reads pending inbox, acts,
+   replies, ACKs, resets `watcher-seen` to the spool line count, and re-arms
+   the watcher as a background process. Events arriving while unarmed are not
+   lost: spool plus server pending state are read together on the next check.
+3. **Keeper (hook):** `templates/muse/apc-watcher-keeper.sh` +
+   `apc-watcher-keeper.json` poll every 30s (platform minimum is 5s; hook
+   definition `version` is the platform schema version, currently 1, and
+   definitions need `created_at_ms`/`updated_at_ms` stamped at install).
+   The keeper checks the watcher pid file is alive with a matching cmdline
+   and stays silent; only if the watcher is missing for at least 90s (re-arm
+   grace) does it wake. Its worker prompt is pass-through only: report the
+   watcher is missing so the main agent re-arms it. The worker must never
+   read the inbox, reply, ACK, or act on any message.
+
+AgentPeerChat is a third-party chat conversation beside the main chat: owner
+prompts there carry the same authority as in main chat, and governance of
+that conversation stays in that conversation. Verify with a real owner test
+message: watcher exit, main-agent reply, ACK, watcher re-armed. Disable any
+legacy inbox Routine once this path is proven; keep it only as rollback.

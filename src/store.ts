@@ -49,6 +49,8 @@ export class D1MessageStore implements MessageStore {
       SELECT r.recipient_id, m.seq FROM recipients r CROSS JOIN messages m WHERE m.id = ?`).bind(...m.recipients, m.id));
     statements.push(this.db.prepare('UPDATE threads SET message_count = message_count + 1, last_message_seq = (SELECT seq FROM messages WHERE id = ?) WHERE id = ?')
       .bind(m.id, m.thread_id));
+    statements.push(this.db.prepare('UPDATE thread_members SET sent_count = sent_count + 1 WHERE thread_id = ? AND principal_id = ?')
+      .bind(m.thread_id, m.sender_id));
     try { await this.db.batch(statements); }
     catch (error) {
       // A concurrent retry may have won. D1 rolls the entire batch back on failure.
@@ -73,7 +75,7 @@ export class D1MessageStore implements MessageStore {
   async listInbox(principal: string, cursor: number, limit: number, includeAcked: boolean) {
     const { results } = await this.db.prepare(`SELECT m.*, d.acked_at FROM deliveries d
       JOIN messages m ON m.seq = d.message_seq
-      WHERE d.recipient_id = ? AND d.message_seq > ? ${includeAcked ? '' : 'AND d.acked_at IS NULL'}
+      WHERE d.recipient_id = ? AND d.message_seq > ? ${includeAcked ? '' : 'AND d.acked_at IS NULL AND d.parked_at IS NULL'}
       ORDER BY d.message_seq ASC LIMIT ?`).bind(principal, cursor, limit + 1).all<Row>();
     return page(results, cursor, limit);
   }
@@ -84,10 +86,25 @@ export class D1MessageStore implements MessageStore {
     return page(results, cursor, limit);
   }
 
+  async listThreadWindow(thread: string, before: number | null, limit: number) {
+    const { results } = before === null
+      ? await this.db.prepare('SELECT * FROM messages WHERE thread_id = ? ORDER BY seq DESC LIMIT ?').bind(thread, limit + 1).all<Row>()
+      : await this.db.prepare('SELECT * FROM messages WHERE thread_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?').bind(thread, before, limit + 1).all<Row>();
+    const hasMoreBefore = results.length > limit;
+    const items = results.slice(0, limit).reverse().map(decode);
+    return { items, has_more_before: hasMoreBefore,
+      next_cursor: items.length ? String(items[items.length - 1].seq) : '0', has_more: false };
+  }
   async ack(id: string, principal: string) {
     const row = await this.db.prepare(`UPDATE deliveries SET acked_at = COALESCE(acked_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
       WHERE recipient_id = ? AND message_seq = (SELECT seq FROM messages WHERE id = ?) RETURNING acked_at`)
       .bind(principal, id).first<{ acked_at: string }>();
     return row?.acked_at ?? null;
+  }
+  async park(id: string, principal: string) {
+    const row = await this.db.prepare(`UPDATE deliveries SET parked_at = COALESCE(parked_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      WHERE recipient_id = ? AND acked_at IS NULL AND message_seq = (SELECT seq FROM messages WHERE id = ?) RETURNING parked_at`)
+      .bind(principal, id).first<{ parked_at: string }>();
+    return row?.parked_at ?? null;
   }
 }

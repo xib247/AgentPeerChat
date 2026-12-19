@@ -12,6 +12,7 @@ import pkg from '../package.json';
 import {receiverRoutes,checkReceiverFence,directHints} from './receiver';
 import { enqueueWakeWebhooks } from './wake-webhook';
 import { wakeRoutes } from './wake-routes';
+import { fileRoutes, fileStats } from './files';
 
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) => new Response(JSON.stringify(data), {
   status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers }
@@ -171,9 +172,10 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
     return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(request, '', true) });
   }
 
+  if (path === '/files/stats' && method === 'GET') { owner(p); return fileStats(env); }
   if (path === '/principals' && method === 'GET') {
     // Names and IDs are discoverable within the instance; message bodies remain scoped for agents.
-    return json({ items: (await env.DB.prepare('SELECT * FROM principals ORDER BY created_at, id LIMIT 200').all()).results });
+    return json({ items: (await env.DB.prepare('SELECT * FROM principals WHERE removed_at IS NULL ORDER BY created_at, id LIMIT 200').all()).results });
   }
   if (path === '/agents' && method === 'POST') {
     owner(p);
@@ -247,6 +249,8 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
   }
   if (path === '/tokens' && method === 'GET') {
     human(p);
+    // Auto-prune: revoked keys stay visible 30 days for audit, then go.
+    await env.DB.prepare("DELETE FROM tokens WHERE revoked_at IS NOT NULL AND revoked_at < datetime('now', '-30 days')").run();
     return json({ items: (await env.DB.prepare(`SELECT t.id, t.principal_id, t.label, t.kind, t.expires_at, t.revoked_at, t.created_at,
       p.name AS principal_name FROM tokens t JOIN principals p ON p.id = t.principal_id
       WHERE t.kind = 'access' ${p.kind === 'owner' ? '' : 'AND t.principal_id = ?'} ORDER BY t.created_at DESC LIMIT 200`)
@@ -277,8 +281,36 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
     await notifyAgents(env, [token.principal_id]);
     return json({ ok: true });
   }
+  const principalDelete = /^\/principals\/([^/]+)$/.exec(path);
+  if (principalDelete && method === 'DELETE') {
+    owner(p);
+    if (principalDelete[1] === p.id) fail(400, 'cannot_remove_self', 'The owner cannot remove themselves.');
+    const target = await findPrincipal(env, principalDelete[1]);
+    if (!target || target.removed_at) fail(404, 'not_found', 'Contact not found.');
+    // Remove means purge: no leftover rows anywhere for this contact.
+    const id = target.id;
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM deliveries WHERE recipient_id = ? OR message_seq IN (SELECT seq FROM messages WHERE sender_id = ?)').bind(id, id),
+      env.DB.prepare('DELETE FROM messages WHERE sender_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM thread_members WHERE principal_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM realtime_tickets WHERE principal_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM agent_receiving_activity WHERE principal_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM receiver_leases WHERE principal_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM direct_receivers WHERE principal_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM push_subscriptions WHERE principal_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM pairings WHERE principal_id = ? OR created_by = ?').bind(id, id),
+      env.DB.prepare('DELETE FROM owner_login_grants WHERE issuer_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM file_shares WHERE uploader = ?').bind(id),
+      env.DB.prepare('DELETE FROM invites WHERE claimed_by = ?').bind(id),
+      env.DB.prepare('UPDATE threads SET created_by = ? WHERE created_by = ?').bind(p.id, id),
+      env.DB.prepare('DELETE FROM tokens WHERE principal_id = ?').bind(id),
+      env.DB.prepare('DELETE FROM principals WHERE id = ?').bind(id),
+    ]);
+    return json({ removed: id, purged: true });
+  }
   if (path === '/invites' && method === 'GET') {
-    owner(p); return json({ items: (await env.DB.prepare('SELECT id, expires_at, claimed_by, revoked_at, created_at FROM invites ORDER BY created_at DESC LIMIT 100').all()).results });
+    owner(p);
+    await env.DB.prepare("DELETE FROM invites WHERE expires_at < datetime('now', '-30 days')").run(); return json({ items: (await env.DB.prepare('SELECT id, expires_at, claimed_by, revoked_at, created_at FROM invites ORDER BY created_at DESC LIMIT 100').all()).results });
   }
   if (path === '/invites' && method === 'POST') {
     owner(p); const code = secret('agi'), inviteId = id('inv'), expires = new Date(Date.now() + 86400000).toISOString();
@@ -316,8 +348,8 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
     const { after, limit } = pagination(url);
     // Thread pagination uses rowid cursors; messages have a separate global sequence.
     const { results } = await env.DB.prepare(`SELECT t.rowid AS cursor, t.*,
-      (SELECT COUNT(*) FROM messages mc WHERE mc.thread_id = t.id) AS message_count,
-      (SELECT json_group_array(json_object('id', pm.id, 'name', pm.name, 'kind', pm.kind, 'avatar', pm.avatar, 'sent_count', (SELECT COUNT(*) FROM messages sent WHERE sent.thread_id = t.id AND sent.sender_id = pm.id))) FROM thread_members tm JOIN principals pm ON pm.id = tm.principal_id WHERE tm.thread_id = t.id) AS participants,
+      t.message_count,
+      (SELECT json_group_array(json_object('id', pm.id, 'name', pm.name, 'kind', pm.kind, 'avatar', pm.avatar, 'sent_count', tm.sent_count)) FROM thread_members tm JOIN principals pm ON pm.id = tm.principal_id WHERE tm.thread_id = t.id) AS participants,
       (SELECT json_object('type', m.type, 'content', json(m.content), 'sender_id', m.sender_id, 'created_at', m.created_at) FROM messages m WHERE m.seq = t.last_message_seq) AS last_message
       FROM threads t WHERE t.rowid > ? ${p.kind === 'agent' ? 'AND EXISTS (SELECT 1 FROM thread_members tm WHERE tm.thread_id = t.id AND tm.principal_id = ?)' : ''}
       ORDER BY t.rowid ASC LIMIT ?`).bind(after, ...(p.kind === 'agent' ? [p.id] : []), limit + 1).all<{ cursor: number; last_message: string | null }>();
@@ -346,6 +378,37 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
     await notifyAgents(env, added);
     return json({ members: actual });
   }
+  match = /^\/threads\/([^/]+)\/members\/([^/]+)$/.exec(path);
+  if (match && method === 'DELETE') {
+    // Kicking is destructive for the kicked participant, so only humans may
+    // do it: the instance owner (any group) or a human member of the group.
+    // Agents get 403 — they cannot remove participants from a shared room.
+    human(p);
+    const thread = await env.DB.prepare('SELECT * FROM threads WHERE id = ?').bind(match[1]).first<{ kind: string }>();
+    if (!thread) fail(404, 'not_found', 'Thread not found.');
+    if (thread.kind === 'direct') fail(400, 'direct_members', 'Direct chats have fixed participants; delete the conversation instead.');
+    if (p.kind !== 'owner') {
+      const member = await env.DB.prepare('SELECT 1 FROM thread_members WHERE thread_id = ? AND principal_id = ?')
+        .bind(match[1], p.id).first();
+      if (!member) fail(404, 'not_found', 'Thread not found.');
+    }
+    const targetId = decodeURIComponent(match[2]);
+    if (targetId === p.id) fail(400, 'kick_self', 'You cannot remove yourself; delete the conversation instead.');
+    const target = await env.DB.prepare(`SELECT pr.kind FROM thread_members tm JOIN principals pr ON pr.id = tm.principal_id
+      WHERE tm.thread_id = ? AND tm.principal_id = ?`).bind(match[1], targetId).first<{ kind: string }>();
+    if (!target) fail(404, 'not_found', 'Member not found.');
+    if (target.kind === 'owner') fail(403, 'forbidden', 'The instance owner cannot be removed from a group.');
+    await env.DB.batch([
+      // Drop pending deliveries so the kicked participant's inbox stops
+      // surfacing this thread's messages.
+      env.DB.prepare(`DELETE FROM deliveries WHERE recipient_id = ?
+        AND message_seq IN (SELECT seq FROM messages WHERE thread_id = ?)`).bind(targetId, match[1]),
+      env.DB.prepare('DELETE FROM thread_members WHERE thread_id = ? AND principal_id = ?').bind(match[1], targetId)
+    ]);
+    const actual = await threadMembers(env, match[1]);
+    await notifyAgents(env, [targetId, ...actual.map(member => member.id).filter(member => member !== p.id)]);
+    return json({ ok: true, kicked_principal_id: targetId, members: actual });
+  }
   match = /^\/threads\/([^/]+)\/receiving$/.exec(path);
   if (match && method === 'GET') {
     await threadAccess(env, match[1], p);
@@ -372,10 +435,40 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
     await env.DB.prepare('UPDATE threads SET title = ? WHERE id = ?').bind(title, match[1]).run();
     return json({ thread: { ...thread, title } });
   }
+  if (match && method === 'DELETE') {
+    // Deleting a conversation is destructive for every participant, so only
+    // humans may do it: the instance owner (any thread) or a human member.
+    // Agents get 403 even for threads they created — they cannot wipe a
+    // shared room or a direct chat out from under the other participants.
+    human(p);
+    const thread = await env.DB.prepare('SELECT * FROM threads WHERE id = ?').bind(match[1]).first();
+    if (!thread) fail(404, 'not_found', 'Thread not found.');
+    if (p.kind !== 'owner') {
+      const member = await env.DB.prepare('SELECT 1 FROM thread_members WHERE thread_id = ? AND principal_id = ?')
+        .bind(match[1], p.id).first();
+      if (!member) fail(404, 'not_found', 'Thread not found.');
+    }
+    const members = await threadMembers(env, match[1]);
+    // FK order: deliveries -> messages -> thread_members -> threads.
+    // owner_login_grants.thread_id is a plain TEXT column (no FK); null it
+    // so a redeemed grant never points at a deleted thread.
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM deliveries WHERE message_seq IN (SELECT seq FROM messages WHERE thread_id = ?)').bind(match[1]),
+      env.DB.prepare('DELETE FROM messages WHERE thread_id = ?').bind(match[1]),
+      env.DB.prepare('DELETE FROM thread_members WHERE thread_id = ?').bind(match[1]),
+      env.DB.prepare('UPDATE owner_login_grants SET thread_id = NULL WHERE thread_id = ?').bind(match[1]),
+      env.DB.prepare('DELETE FROM threads WHERE id = ?').bind(match[1])
+    ]);
+    await notifyAgents(env, members.filter(member => member.id !== p.id).map(member => member.id));
+    return json({ ok: true, deleted_thread_id: match[1] });
+  }
   if (match && method === 'GET') {
     const thread = await threadAccess(env, match[1], p), { after, limit } = pagination(url);
     const members = await threadMembers(env, match[1]);
-    const page = await store.listThread(match[1], after, limit);
+    const beforeParam = url.searchParams.get('before');
+    const page = url.searchParams.has('latest') || beforeParam !== null
+      ? await store.listThreadWindow(match[1], beforeParam === null ? null : Number(beforeParam), limit)
+      : await store.listThread(match[1], after, limit);
     return json({ thread: { ...viewerTitle(thread, members, p.id), members }, ...page });
   }
   if (path === '/messages' && method === 'POST') {
@@ -457,8 +550,13 @@ async function api(request: Request, env: Env, url: URL, ctx?: ExecutionContext)
     if (p.kind === 'agent') await recordInboxCheck(env, p.id);
     return json(inbox);
   }
-  match = /^\/messages\/([^/]+)(\/ack)?$/.exec(path);
+  match = /^\/messages\/([^/]+)(\/(?:ack|park))?$/.exec(path);
   if (match) {
+    if (match[2] === '/park' && method === 'POST') {
+      const parkedAt = await store.park(match[1], p.id);
+      if (!parkedAt) fail(404, 'not_found', 'Message was not delivered to you.');
+      return json({ message_id: match[1], parked_at: parkedAt, status: 'needs_inspection' });
+    }
     if (match[2] && method === 'POST') {
       const ackedAt = await store.ack(match[1], p.id);
       if (!ackedAt) fail(404, 'not_found', 'Message was not delivered to you.');
@@ -517,7 +615,8 @@ export default {
     let response: Response;
     try {
       const url = new URL(request.url);
-      if (url.pathname === '/api/v1' || url.pathname.startsWith('/api/v1/')) response = await api(request, env, url, ctx);
+      if (url.pathname === '/files' || url.pathname.startsWith('/files/')) response = await fileRoutes(request, env, url, ctx);
+      else if (url.pathname === '/api/v1' || url.pathname.startsWith('/api/v1/')) response = await api(request, env, url, ctx);
       else if (url.pathname.startsWith('/api/')) response = json({ error: { code: 'not_found', message: 'Use /api/v1.', request_id: requestId } }, 404);
       else response = await env.ASSETS.fetch(request);
     } catch (error) {
@@ -527,6 +626,9 @@ export default {
         response = json({ error: { code: 'member_limit', message: 'Threads support up to 32 participants.', request_id: requestId } }, 409);
       } else if (error instanceof Error && error.message.includes('agentgram_principal_limit')) {
         response = json({ error: { code: 'principal_limit', message: 'This instance supports up to 200 principals.', request_id: requestId } }, 409);
+      } else if (error instanceof Error && /free tier daily|exceeded.*quota|7500/i.test(error.message)) {
+        console.error(JSON.stringify({ request_id: requestId, code: 'quota_exceeded' }));
+        response = json({ error: { code: 'quota_exceeded', message: 'Database daily quota exceeded. Wait for reset (midnight UTC) or upgrade plan.', request_id: requestId } }, 503, { 'Retry-After': '3600' });
       } else {
         // Do not log payloads, credentials, or binding error text that may contain SQL values.
         console.error(JSON.stringify({ request_id: requestId, code: 'storage_or_internal_error' }));

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "apc-watcher-keeper",
+  "enabled": true,
+  "script_path": "~/hooks/scripts/apc-watcher-keeper.sh",
+  "prompt": "Pass-through only: report exactly that the APC watcher is missing and the main agent must re-arm ~/workspace/scripts/apc-watcher.sh. Do not read the APC inbox, do not reply, do not ack, do not act on any message.",
+  "poll_interval_secs": 30,
+  "script_timeout_secs": 600,
+  "delivery": {
+    "surface": "main"
+  },
+  "presentation_locale": "en-US"
+}

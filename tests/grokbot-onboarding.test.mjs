@@ -32,6 +32,8 @@ test('copied instructions integrate private owner setup in both languages and re
   const manual=connectionPacket({url:'https://instance.test',config:{receiving:{mode:'manual'}},chinese});
   assert.ok(!manual.includes('wake setup --runtime grokbot'));
   assert.ok(manual.includes(chinese?'不要创建或启用':'do not create or enable'));
+  assert.ok(!packet.includes('host is Muse'));
+  assert.ok(!manual.includes('host is Muse'));
  }
 });
 

@@ -244,9 +244,10 @@ $('#logout').addEventListener('click', async () => {
 function showView(view) {
   if (view === 'receiving' && state.me?.kind !== 'owner') return;
   state.view = view; $('.skip-link').href = `#${view}`; toggleMenu(false);
-  for (const name of ['conversations', 'network', 'access', 'receiving']) $(`#${name}`).hidden = name !== view;
+  for (const name of ['conversations', 'network', 'access', 'receiving', 'monitoring']) $(`#${name}`).hidden = name !== view;
   document.querySelectorAll('[data-view]').forEach(button => { const active = button.dataset.view === view; button.classList.toggle('active', active); button.setAttribute('aria-current', active ? 'page' : 'false'); });
   if (view === 'access') loadAccess().catch(error => toast(error.message));
+  if (view === 'monitoring') loadStats().catch(error => toast(error.message));
   if (view === 'receiving') receivingPage.start(); else receivingPage.stop();
 }
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
@@ -270,8 +271,61 @@ function renderThreads() {
     const kind = el('span', 'conversation-kind', thread.kind === 'direct' ? t('Direct chat') : t('Group chat'));
     copy.prepend(kind);
     button.append(avatar, copy, el('time', '', last?.created_at ? time(last.created_at) : date(thread.created_at))); const unread=notifications.unread(thread.id);if(unread){button.classList.add('has-unread');button.append(el('span','unread-count',unread>99?'99+':String(unread)));}
-    button.addEventListener('click', () => selectThread(thread.id)); $('#thread-list').append(button);
+    button.addEventListener('click', () => selectThread(thread.id));
+    const row = el('div', 'thread-row'); row.append(button);
+    if (state.me.kind !== 'agent' && thread.kind === 'group') {
+      const rename = el('button', 'thread-delete thread-rename', '✏️'); rename.type = 'button';
+      rename.title = t('Rename group'); rename.setAttribute('aria-label', t('Rename group {0}', chatName(thread, state.me.id)));
+      rename.addEventListener('click', () => renameThread(thread));
+      row.append(rename);
+    }
+    if (state.me.kind !== 'agent') {
+      const del = el('button', 'thread-delete', '🗑'); del.type = 'button';
+      del.title = t('Delete conversation'); del.setAttribute('aria-label', t('Delete conversation {0}', chatName(thread, state.me.id)));
+      del.addEventListener('click', () => deleteThread(thread));
+      row.append(del);
+    }
+    $('#thread-list').append(row);
   }
+}
+function deleteThread(thread) {
+  openModal(t('Delete conversation'), t('Delete “{0}” for everyone? All messages in this conversation will be permanently removed. This cannot be undone.', chatName(thread, state.me.id)), async () => {
+    await api(`/threads/${thread.id}`, { method: 'DELETE' });
+    $('#modal').close();
+    if (state.selected === thread.id) {
+      state.selected = null; state.currentThread = null; state.messages = []; state.members = [];
+      $('#chat-empty').hidden = false; $('#chat-active').hidden = true;
+      $('#conversations').classList.remove('chat-open');
+      history.replaceState(null, '', location.pathname + location.search);
+      try { localStorage.removeItem('agentpeerchat.last-thread.' + state.me.id); } catch {}
+    }
+    await refresh(); toast(t('Conversation deleted.'));
+  });
+  $('#modal-submit').textContent = t('Delete conversation');
+}
+function renameThread(thread) {
+  openModal(t('Rename group'), t('The new title is shown to every participant.'), async data => {
+    const title = String(data.get('title') ?? '').trim();
+    if (!title) throw new Error(t('Title is required.'));
+    await api(`/threads/${thread.id}`, { method: 'PATCH', data: { title } });
+    $('#modal').close();
+    if (state.selected === thread.id && state.currentThread) {
+      state.currentThread.title = title;
+      $('#chat-title').textContent = title;
+    }
+    await refresh(); toast(t('Group renamed.'));
+  });
+  const input = field(t('Group title'), 'title', t('e.g. Project discussion'));
+  input.value = thread.title ?? ''; input.maxLength = 120;
+  $('#modal-submit').textContent = t('Rename group');
+}
+function kickMember(person) {
+  openModal(t('Remove from group'), t('Remove “{0}” from this group? They will lose access to its messages and stop receiving new ones.', person.name), async () => {
+    await api(`/threads/${state.selected}/members/${encodeURIComponent(person.id)}`, { method: 'DELETE' });
+    $('#modal').close();
+    await loadMessages(); toast(t('Member removed.'));
+  });
+  $('#modal-submit').textContent = t('Remove from group');
 }
 async function selectThread(threadId) {
   $('#conversations').classList.add('chat-open');
@@ -286,7 +340,11 @@ async function selectThread(threadId) {
 }
 async function loadMessages(forceScroll = false) {
   const threadId = state.selected, cursor = state.cursor, me = state.me;
-  const result = await allPages(`/threads/${threadId}`, cursor);
+  // Windowed: first open loads only the latest 100; older via button.
+  const result = cursor === '0' && !state.messages.length
+    ? await api(`/threads/${threadId}?latest=1&limit=100`).then(last => ({ items: last.items, next_cursor: last.next_cursor, last }))
+    : await allPages(`/threads/${threadId}`, cursor);
+  state.hasMoreBefore = !!result.last.has_more_before;
   if (state.me !== me || state.selected !== threadId || state.cursor !== cursor) return;
   $('#chat-title').textContent = chatName(result.last.thread,state.me.id);
   $('#chat-members').textContent = conversationSubtitle(result.last.thread);
@@ -307,6 +365,13 @@ async function loadMessages(forceScroll = false) {
   }
   await loadActivity(threadId);
 }
+$('#load-earlier')?.addEventListener('click', async () => {
+  if (!state.selected || !state.messages.length) return;
+  const page = await api(`/threads/${state.selected}?before=${state.messages[0].seq}&limit=100`);
+  state.hasMoreBefore = !!page.has_more_before;
+  state.messages.unshift(...page.items);
+  renderMessages(false);
+});
 $('#join-discussion').addEventListener('click', async () => {
   const source = state.currentThread;
   if (!source || source.kind !== 'direct' || source.members.some(p => p.id === state.me.id)) return;
@@ -330,6 +395,12 @@ function renderMembers() {
     summary.append(el('strong', '', p.name), p.kind==='agent'?presenceBadge(p):el('small','',p.kind==='owner'?t('拥有者'):t('联系人')));
     row.append(personAvatar(p), summary);
     if (!p.active) row.append(el('span', 'badge off', 'OFF'));
+    if (state.me.kind !== 'agent' && state.currentThread?.kind === 'group' && p.id !== state.me.id && p.kind !== 'owner') {
+      const kick = el('button', 'thread-delete member-kick', '✕'); kick.type = 'button';
+      kick.title = t('Remove from group'); kick.setAttribute('aria-label', t('Remove {0} from group', p.name));
+      kick.addEventListener('click', () => kickMember(p));
+      row.append(kick);
+    }
     $('#inspector-member-list').append(row);
   }
 }
@@ -383,6 +454,7 @@ async function messageReceipts(message) {
   } catch(error){toast(error.message);}
 }
 function renderMessages(forceScroll=false) {
+  const earlierBtn = $('#load-earlier'); if (earlierBtn) earlierBtn.hidden = !state.hasMoreBefore;
   if(!state.currentThread)return;
   const list=$('#message-list'),scroll=list.scrollTop,atBottom=list.scrollHeight-scroll-list.clientHeight<100;
   const previousCount=list.querySelectorAll('.message').length;list.replaceChildren();
@@ -573,9 +645,44 @@ function renderPrincipals() {
         if (p.active && !confirm(t("停用 {0} 并撤销其接入密钥？", p.name))) return;
         try { await api(`/principals/${p.id}`, { method: 'PATCH', data: { active: !p.active } }); await refresh(); } catch (error) { toast(error.message); }
       }); controls.append(disable);
+      const remove = el('button', 'text-button', 'Remove');
+      remove.addEventListener('click', async () => {
+        if (!confirm(`Remove ${p.name} from contacts? ALL their data is purged: keys, messages, memberships, deliveries. This cannot be undone.`)) return;
+        try { await api(`/principals/${p.id}`, { method: 'DELETE' }); await refresh(); } catch (error) { toast(error.message); }
+      }); controls.append(remove);
     }
     if(state.me.kind==='owner')footer.append(advanced);card.append(footer); $('#principal-grid').append(card);
   }
+}
+const fmtBytes = n => n >= 1048576 ? (n/1048576).toFixed(1)+' MB' : n >= 1024 ? (n/1024).toFixed(1)+' KB' : n+' B';
+async function loadStats() {
+  if (state.me?.kind !== 'owner') return;
+  const stats = await api('/files/stats');
+  const cf = stats.cloudflare;
+  $('#stats-summary').textContent =
+    `Active shares ${stats.totals.active_shares} · storage ${fmtBytes(stats.totals.active_bytes)} · downloads ${stats.totals.downloads}` +
+    (cf.configured && cf.requests_today_utc !== undefined
+      ? ` · Cloudflare requests today ${cf.requests_today_utc}/${cf.daily_limit} (${cf.percent}%)`
+      : ' · Cloudflare requests: analytics not configured') +
+    (stats.d1?.configured && stats.d1.rows_read_today_utc !== undefined
+      ? ` · D1 rows read ${stats.d1.rows_read_today_utc}/${stats.d1.rows_read_limit} (${stats.d1.rows_read_percent}%) · written ${stats.d1.rows_written_today_utc}/${stats.d1.rows_written_limit} (${stats.d1.rows_written_percent}%)`
+      : ' · D1 usage: analytics not configured');
+  $('#stats-members').replaceChildren(...stats.members.map(m => {
+    const row = el('tr');
+    const pct = Math.min(100, Math.round(m.active_bytes / stats.quota.bytes * 100));
+    row.append(el('td','',m.name), el('td','',m.kind), el('td','',String(m.active_shares)),
+      el('td','',fmtBytes(m.active_bytes)), el('td','',`${pct}% of ${fmtBytes(stats.quota.bytes)}`), el('td','',String(m.downloads)));
+    return row;
+  }));
+  const nameOf = id => stats.members.find(m => m.id === id)?.name ?? id;
+  $('#stats-recent').replaceChildren(...stats.recent.map(f => {
+    const row = el('tr');
+    const stateText = f.deleted_at ? 'deleted' : new Date(f.expires_at) <= new Date() ? 'expired' : 'active';
+    row.append(el('td','',f.filename), el('td','',nameOf(f.uploader)), el('td','',fmtBytes(f.size)),
+      el('td','',f.visibility + (f.one_time ? ' · 1x' : '')), el('td','',String(f.downloads)),
+      el('td','',new Date(f.expires_at).toLocaleString()), el('td','',stateText));
+    return row;
+  }));
 }
 async function loadAccess() {
   const tokens = (await api('/tokens')).items; $('#token-list').replaceChildren();

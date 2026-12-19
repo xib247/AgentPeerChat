@@ -35,7 +35,7 @@ export async function receivingStatus(env: Env) {
     (SELECT m.created_at FROM messages m WHERE m.sender_id=p.id ORDER BY m.seq DESC LIMIT 1) AS last_sent_at,
     (SELECT d.message_seq FROM deliveries d WHERE d.recipient_id=p.id AND d.acked_at IS NULL ORDER BY d.message_seq LIMIT 1) AS oldest_pending_seq
     FROM principals p LEFT JOIN agent_receiving_activity a ON a.principal_id=p.id
-    WHERE p.kind='agent' ORDER BY p.active DESC, p.created_at, p.id LIMIT 200`).all<{
+    WHERE p.kind='agent' AND p.removed_at IS NULL ORDER BY p.active DESC, p.created_at, p.id LIMIT 200`).all<{
       id: string; name: string; active: number; last_checked_at: string | null;
       pending_count: number; last_ack_at: string | null; last_sent_at: string | null; oldest_pending_seq: number | null;
     }>();
@@ -57,7 +57,7 @@ export async function receivingStatus(env: Env) {
 export async function agentPresence(env: Env) {
   const {results}=await env.DB.prepare(`SELECT p.id, p.active, a.last_checked_at
     FROM principals p LEFT JOIN agent_receiving_activity a ON a.principal_id=p.id
-    WHERE p.kind='agent' ORDER BY p.created_at, p.id LIMIT 200`).all<{id:string;active:number;last_checked_at:string|null}>();
+    WHERE p.kind='agent' AND p.removed_at IS NULL ORDER BY p.created_at, p.id LIMIT 200`).all<{id:string;active:number;last_checked_at:string|null}>();
   const items=results.map(p=>({...p,notification:emptyStatus(!p.active?'disabled':env.NOTIFICATIONS?'unknown':'unsupported')}));
   await observeNotifications(env,items);
   return {items,observed_at:new Date().toISOString()};

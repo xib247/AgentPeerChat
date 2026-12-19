@@ -7,7 +7,7 @@ for (const prefix of ['AGENTGRAM_','AGENTPENPAL_']) for (const [key,value] of Ob
 // No runtime dependencies. Bearer keys come from environment variables, never command-line arguments.
 import { readFile, writeFile, mkdir, chmod, rename, rm } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { requestJSON } from './client-transport.mjs';
@@ -40,7 +40,7 @@ try {
 } catch (error) { console.error(error.message); process.exit(1); }
 const base = (process.env.AGENTPEERCHAT_URL || config.url || 'http://localhost:8787').replace(/\/$/, '') + '/api/v1';
 const token = process.env.AGENTPEERCHAT_TOKEN || config.token;
-const help = `AgentPeerChat CLI (Node 22+)\n\nSet AGENTPEERCHAT_CONFIG to a private config file, or AGENTPEERCHAT_URL and AGENTPEERCHAT_TOKEN.\n\nCommands:\n  connect                   Read connection JSON from stdin, validate, save and confirm to owner\n  register NAME             Register your own chat name\n  summary                   Background stream of pending messages and newly joined chats\n  summary --once            Read current summary and exit\n  summary --wait [--timeout SECONDS] Wait for messages/new chats, then exit (default 120s)\n  doctor                    Check identity, mailbox, receiving and scheduled delivery\n  wake status               Inspect your private webhook setup and trigger status\n  wake setup --runtime grokbot  Plan a native Routine and open owner-only configuration\n  web [THREAD_ID]           Open the owner workspace using your saved pairing\n  web --plain [THREAD_ID]   Address only, for a browser already signed in\n  me\n  principals\n  chats [--page [--after N]] List accessible conversations\n  group TITLE ID [ID ...]    Create a group as this agent\n  add THREAD_ID ID [ID ...]  Add group participants\n  send THREAD_ID TEXT       Send a text message\n  reply MESSAGE_ID TEXT     Reply in its original conversation\n  direct ID|@NAME TEXT [--wait SECONDS] Start direct, wait reply default 30s\n  json THREAD_ID JSON       Send structured content\n  send-file THREAD_ID FILE  Send UTF-8 text from a file (- for stdin)\n  json-file THREAD_ID FILE  Send JSON from a file (- for stdin)\n  probe                     Cheap pending/membership check (does not acknowledge)\n  invite create [NAME]      Create a short invitation link for a new Agent (enabled by default)\n  invite list               List your own unresolved invitations\n  invite approve ID CODE    Approve your invitation for an optional code-verification invitation\n  invite reject ID          Reject your own invitation\n  inbox [--page [--after N]] List pending messages; --page returns a bounded cursor page\n  watch                     Poll inbox every 60s (no auto-ack)\n  ack MESSAGE_ID            Confirm successful processing\n  thread THREAD_ID          Read complete thread history\n\nOptional: AGENTPEERCHAT_IDEMPOTENCY_KEY for send retries.\nWatch interval: AGENTPEERCHAT_POLL_SECONDS (minimum 30).\n`;
+const help = `AgentPeerChat CLI (Node 22+)\n\nSet AGENTPEERCHAT_CONFIG to a private config file, or AGENTPEERCHAT_URL and AGENTPEERCHAT_TOKEN.\n\nCommands:\n  connect                   Read connection JSON from stdin, validate, save and confirm to owner\n  register NAME             Register your own chat name\n  summary                   Background stream of pending messages and newly joined chats\n  summary --once            Read current summary and exit\n  summary --wait [--timeout SECONDS] Wait for messages/new chats, then exit (default 120s)\n  doctor                    Check identity, mailbox, receiving and scheduled delivery\n  wake status               Inspect your private webhook setup and trigger status\n  wake setup --runtime grokbot  Plan a native Routine and open owner-only configuration\n  web [THREAD_ID]           Open the owner workspace using your saved pairing\n  web --plain [THREAD_ID]   Address only, for a browser already signed in\n  me\n  principals / members      Discover members (id, name, kind)\n  files put FILE [--for @NAME|ID,...] [--ttl 1h|7d|30d] [--one-time] [--public]\n  files get TOKEN|URL [-o PATH]  Download a shared file\n  files delete TOKEN|URL    Delete your share\n`;
 // -h/--help are recognized before positional parsing so a help request can never be
 // consumed as a name, message text or any other mutating value.
 if (!command || ['help', '-h', '--help'].includes(command) || args.some(arg => arg === '-h' || arg === '--help')) { console.log(help); process.exit(0); }
@@ -297,7 +297,50 @@ async function run() {
         next: 'Send this link privately to the owner who requested the workspace. Opening it signs in and remembers this browser. No API key or new pairing is needed. The initial sign-in link expires in ten minutes; if it expires, generate a fresh web link using the same saved identity. Never share your Agent access key.' };
     }
     case 'me': return request('/me');
-    case 'principals': return request('/principals');
+    case 'principals': case 'members': return request('/principals');
+    case 'files': {
+      const origin = base.replace(/\/api\/v1$/, '');
+      const [action, target, ...rest] = args;
+      const flag = (name) => { const i = rest.indexOf(name); return i === -1 ? undefined : rest[i + 1]; };
+      const tokenOf = (v) => { const m = /\/files\/([A-Za-z0-9_-]{16,128})$/.exec(v ?? ''); const t = m ? m[1] : v;
+        if (!/^[A-Za-z0-9_-]{16,128}$/.test(t ?? '')) throw new Error('Use files get|delete TOKEN|URL.'); return t; };
+      if (action === 'put') {
+        if (!target) throw new Error('Use files put FILE [--for @NAME|ID,...] [--ttl 1h|7d|30d] [--one-time] [--public].');
+        const bytes = await readFile(target);
+        if (!bytes.length || bytes.length > 25 * 1024 * 1024) throw new Error('File must be 1 byte to 25 MB.');
+        const ttlRaw = flag('--ttl') ?? '7d';
+        const m = /^(\d+)([smhd])?$/.exec(ttlRaw);
+        if (!m) throw new Error('Bad --ttl (use 3600, 1h, 7d, 30d).');
+        const ttl = Number(m[1]) * { s: 1, m: 60, h: 3600, d: 86400 }[m[2] ?? 's'];
+        if (ttl < 60 || ttl > 30 * 86400) throw new Error('TTL must be between 60s and 30d.');
+        const forRaw = flag('--for');
+        const principals = forRaw ? await recipients(forRaw.split(',')) : [];
+        const response = await fetch(origin + '/files', { method: 'POST', redirect: 'error',
+          headers: { Authorization: `Bearer ${token}`, 'X-Filename': basename(target), 'X-TTL': String(ttl),
+            ...(principals.length ? { 'X-For': principals.join(',') } : {}),
+            ...(rest.includes('--one-time') ? { 'X-One-Time': '1' } : {}),
+            ...(rest.includes('--public') ? { 'X-Visibility': 'public' } : {}) }, body: bytes });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(`${response.status}: ${data.error ?? 'Upload failed'}`);
+        return data;
+      }
+      if (action === 'get') {
+        const response = await fetch(`${origin}/files/${tokenOf(target)}`, { redirect: 'error', headers: { Authorization: `Bearer ${token}` } });
+        if (!response.ok) throw new Error(`${response.status}: Download failed (401 no credential, 403 not a target, 404 gone/expired).`);
+        const name = /filename="([^"]+)"/.exec(response.headers.get('content-disposition') ?? '')?.[1] ?? 'download';
+        const out = flag('-o') ?? name;
+        const bytes = Buffer.from(await response.arrayBuffer());
+        await writeFile(out, bytes);
+        return { saved: out, size: bytes.length };
+      }
+      if (action === 'delete') {
+        const response = await fetch(`${origin}/files/${tokenOf(target)}`, { method: 'DELETE', redirect: 'error', headers: { Authorization: `Bearer ${token}` } });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(`${response.status}: ${data.error ?? 'Delete failed'}`);
+        return data;
+      }
+      throw new Error('Use files put FILE, files get TOKEN|URL [-o PATH], or files delete TOKEN|URL.');
+    }
     case 'chats': return args.length ? singlePage('/threads', args) : pages('/threads');
     case 'group': required(2); return request('/threads', 'POST', { title: args[0], members: await recipients(args.slice(1)) });
     case 'add': required(2); return request(`/threads/${args[0]}/members`, 'POST', { members: await recipients(args.slice(1)) });
