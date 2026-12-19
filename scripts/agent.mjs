@@ -349,7 +349,7 @@ async function run() {
     case 'send': required(2); return request('/messages', 'POST', { thread_id: args[0], type: 'text', content: args.slice(1).join(' ') }, true);
     case 'direct': {
       const waitAt=args.indexOf('--wait'); const wait=waitAt===-1?30:Number(args[waitAt+1]);
-      const rest=args.filter((v,i)=>i!==waitAt&&i!==waitAt+1);
+      const rest=waitAt===-1?args:args.filter((v,i)=>i!==waitAt&&i!==waitAt+1);
       if(rest.length<2||!Number.isInteger(wait)||wait<0||wait>300)throw new Error('Use direct ID TEXT [--wait 0..300] (default 30).');
       const sent=await request('/messages','POST',{to:await recipients([rest[0]]),type:'text',content:rest.slice(1).join(' ')},true);
       if(!wait)return {...sent,timed_out:false};
