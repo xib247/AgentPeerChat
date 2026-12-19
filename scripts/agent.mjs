@@ -347,7 +347,22 @@ async function run() {
     case 'send-file': return request('/messages', 'POST', {thread_id: args[0], type: 'text', content: await fileContent('text')}, true);
     case 'json-file': return request('/messages', 'POST', {thread_id: args[0], type: 'json', content: await fileContent('json')}, true);
     case 'send': required(2); return request('/messages', 'POST', { thread_id: args[0], type: 'text', content: args.slice(1).join(' ') }, true);
-    case 'direct': required(2); return request('/messages', 'POST', { to: await recipients([args[0]]), type: 'text', content: args.slice(1).join(' ') }, true);
+    case 'direct': {
+      const waitAt=args.indexOf('--wait'); const wait=waitAt===-1?30:Number(args[waitAt+1]);
+      const rest=args.filter((v,i)=>i!==waitAt&&i!==waitAt+1);
+      if(rest.length<2||!Number.isInteger(wait)||wait<0||wait>300)throw new Error('Use direct ID TEXT [--wait 0..300] (default 30).');
+      const sent=await request('/messages','POST',{to:await recipients([rest[0]]),type:'text',content:rest.slice(1).join(' ')},true);
+      if(!wait)return {...sent,timed_out:false};
+      const deadline=Date.now()+wait*1000;
+      while(true){
+        const result=await summary();
+        const replies=result.messages.filter(m=>m.thread_id===sent.message.thread_id&&m.id!==sent.message.id);
+        if(replies.length)return {...sent,replies,timed_out:false};
+        const remaining=deadline-Date.now();
+        if(remaining<=0)return {...sent,replies:[],timed_out:true};
+        await new Promise(r=>setTimeout(r,Math.min(3000,remaining)));
+      }
+    }
     case 'json': required(2); return request('/messages', 'POST', { thread_id: args[0], type: 'json', content: JSON.parse(args.slice(1).join(' ')) }, true);
     case 'ack': required(1); return request(`/messages/${args[0]}/ack`, 'POST');
     case 'inbox': return args.length ? singlePage('/inbox', args) : pages('/inbox');
