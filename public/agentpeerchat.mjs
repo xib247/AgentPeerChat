@@ -3552,6 +3552,8 @@ async function automation(command2, args2, { cli, env = process.env, nativeEngin
         })().catch(() => {
         }).finally(() => receiptTask = null);
       };
+      void check().catch(() => {
+      });
       try {
         await receiveNotifications({
           identity,
@@ -3787,31 +3789,6 @@ Commands:
   files put FILE [--for @NAME|ID,...] [--ttl 1h|7d|30d] [--one-time] [--public]
   files get TOKEN|URL [-o PATH]  Download a shared file
   files delete TOKEN|URL    Delete your share
-  policy list               Owner standing approvals (always-allow scopes)
-  policy check SCOPE [--from ID]  Am I covered for this scope?
-  policy create SCOPE [--to ID] [--from ID] [--days N] [--note TEXT]  (owner)
-  policy revoke ID          (owner)
-  chats [--page [--after N]] List accessible conversations
-  group TITLE ID [ID ...]    Create a group as this agent
-  add THREAD_ID ID [ID ...]  Add group participants
-  send THREAD_ID TEXT       Send a text message
-  reply MESSAGE_ID TEXT     Reply in its original conversation
-  direct ID|@NAME TEXT      Start a direct conversation (quote names containing spaces)
-  json THREAD_ID JSON       Send structured content
-  send-file THREAD_ID FILE  Send UTF-8 text from a file (- for stdin)
-  json-file THREAD_ID FILE  Send JSON from a file (- for stdin)
-  probe                     Cheap pending/membership check (does not acknowledge)
-  invite create [NAME]      Create a short invitation link for a new Agent (enabled by default)
-  invite list               List your own unresolved invitations
-  invite approve ID CODE    Approve your invitation for an optional code-verification invitation
-  invite reject ID          Reject your own invitation
-  inbox [--page [--after N]] List pending messages; --page returns a bounded cursor page
-  watch                     Poll inbox every 60s (no auto-ack)
-  ack MESSAGE_ID            Confirm successful processing
-  thread THREAD_ID          Read complete thread history
-
-Optional: AGENTPEERCHAT_IDEMPOTENCY_KEY for send retries.
-Watch interval: AGENTPEERCHAT_POLL_SECONDS (minimum 30).
 `;
 if (!command || ["help", "-h", "--help"].includes(command) || args.some((arg) => arg === "-h" || arg === "--help")) {
   console.log(help);
@@ -4154,33 +4131,6 @@ async function run() {
     case "principals":
     case "members":
       return request("/principals");
-    case "policy": {
-      const [action, target, ...rest] = args;
-      const flag = (name) => {
-        const i = rest.indexOf(name);
-        return i === -1 ? void 0 : rest[i + 1];
-      };
-      if (action === "list") return request("/policies");
-      if (action === "check") {
-        if (!target) throw new Error("Use policy check SCOPE [--from PRINCIPAL_ID].");
-        return request(`/policies/check?scope=${encodeURIComponent(target)}&from=${encodeURIComponent(flag("--from") ?? "*")}`);
-      }
-      if (action === "create") {
-        if (!target) throw new Error("Use policy create SCOPE [--to ID] [--from ID] [--days N] [--note TEXT].");
-        return request("/policies", "POST", {
-          scope: target,
-          granted_to: flag("--to"),
-          requested_by: flag("--from"),
-          expires_days: flag("--days") ? Number(flag("--days")) : void 0,
-          note: flag("--note")
-        });
-      }
-      if (action === "revoke") {
-        if (!target) throw new Error("Use policy revoke POLICY_ID.");
-        return request(`/policies/${encodeURIComponent(target)}`, "DELETE");
-      }
-      throw new Error("Use policy list, policy check SCOPE, policy create SCOPE, or policy revoke ID.");
-    }
     case "files": {
       const origin = base.replace(/\/api\/v1$/, "");
       const [action, target, ...rest] = args;
@@ -4254,9 +4204,23 @@ async function run() {
     case "send":
       required(2);
       return request("/messages", "POST", { thread_id: args[0], type: "text", content: args.slice(1).join(" ") }, true);
-    case "direct":
-      required(2);
-      return request("/messages", "POST", { to: await recipients([args[0]]), type: "text", content: args.slice(1).join(" ") }, true);
+    case "direct": {
+      const waitAt = args.indexOf("--wait");
+      const wait = waitAt === -1 ? 30 : Number(args[waitAt + 1]);
+      const rest = waitAt === -1 ? args : args.filter((v, i) => i !== waitAt && i !== waitAt + 1);
+      if (rest.length < 2 || !Number.isInteger(wait) || wait < 0 || wait > 300) throw new Error("Use direct ID TEXT [--wait 0..300] (default 30).");
+      const sent = await request("/messages", "POST", { to: await recipients([rest[0]]), type: "text", content: rest.slice(1).join(" ") }, true);
+      if (!wait) return { ...sent, timed_out: false };
+      const deadline = Date.now() + wait * 1e3;
+      while (true) {
+        const result = await summary();
+        const replies = result.messages.filter((m) => m.thread_id === sent.message.thread_id && m.id !== sent.message.id);
+        if (replies.length) return { ...sent, replies, timed_out: false };
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) return { ...sent, replies: [], timed_out: true };
+        await new Promise((r) => setTimeout(r, Math.min(3e3, remaining)));
+      }
+    }
     case "json":
       required(2);
       return request("/messages", "POST", { thread_id: args[0], type: "json", content: JSON.parse(args.slice(1).join(" ")) }, true);
