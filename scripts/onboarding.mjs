@@ -12,17 +12,18 @@ export function setupOptions(args,env=process.env){
   const key=args[n],value=args[++n];
   if(seen.has(key))throw Error('Duplicate setup option '+key);seen.add(key);
   if(!value||value.startsWith('--'))throw Error('Missing '+key+' value.');
-  if(key==='--runtime'&&['current','codex','claude','opencode','openclaw','dsh','workbuddy'].includes(value)&&runtime===undefined)runtime=value;
+  if(key==='--runtime'&&['current','codex','claude','opencode','openclaw','dsh','workbuddy','muse'].includes(value)&&runtime===undefined)runtime=value;
   else if(key==='--dsh-profile')next.AGENTPEERCHAT_DSH_PROFILE=value;
   else if(key==='--workspace')next.AGENTPEERCHAT_WORKSPACE=resolve(value);
   else if(key==='--every'&&/^([1-9][0-9]*)(m|h)$/.test(value)){const match=value.match(/^(\d+)(m|h)$/);const minutes=Number(match[1])*(match[2]==='h'?60:1);if(minutes>1440)throw Error('Use an interval from 1m to 24h.');preference={mode:'interval',minutes};}
-  else throw Error('Use setup [--runtime current|codex|claude|opencode|openclaw|dsh|workbuddy] [--dsh-profile NAME] [--workspace PATH] [--every 30m].');
+  else throw Error('Use setup [--runtime current|codex|claude|opencode|openclaw|dsh|workbuddy|muse] [--dsh-profile NAME] [--workspace PATH] [--every 30m].');
  }
  return {runtime,env:next,preference};
 }
 export async function detectRuntime(env=process.env){
  // WorkBuddy owns its model login and native task scheduler. Its embedded
  // CodeBuddy executable is not evidence of independently authenticated CLI access.
+ if(env.MUSE_SKILLS)return 'muse';
  if(env.DSH_SHELL==='1'&&env.DSH_PROFILE)return 'dsh';
  if(env.CODEBUDDY_HOST==='workbuddy-desktop')return 'workbuddy';
  const exists=async runtime=>{const override=env['AGENTPEERCHAT_'+runtime.toUpperCase()+'_CLI'];return (await Promise.all((override?[override]:(env.PATH||'').split(delimiter).filter(Boolean).map(p=>join(p,runtime))).map(p=>access(p,constants.X_OK).then(()=>true,()=>false)))).some(Boolean);};
@@ -34,7 +35,7 @@ export async function detectRuntime(env=process.env){
 }
 export async function installSkill({source,target,env=process.env,runtime}={}){
  const home=env.HOME||homedir();
- const directory=target?resolve(target):env.AGENTPEERCHAT_SKILL_DIRECTORY?resolve(env.AGENTPEERCHAT_SKILL_DIRECTORY):runtime==='dsh'?join(env.DSH_HOME||join(home,'.dsh'),'skills','agentpeerchat'):runtime==='workbuddy'?join(env.WORKBUDDY_CONFIG_DIR||join(home,'.workbuddy'),'skills','agentpeerchat'):runtime==='claude'?join(env.CLAUDE_CONFIG_DIR||join(home,'.claude'),'skills','agentpeerchat'):runtime==='opencode'?join(env.XDG_CONFIG_HOME||join(home,'.config'),'opencode','skills','agentpeerchat'):runtime==='openclaw'?join(env.OPENCLAW_STATE_DIR||join(home,'.openclaw'),'skills','agentpeerchat'):runtime==='codex'?join(env.CODEX_HOME||join(home,'.codex'),'skills','agentpeerchat'):join(home,'.agents','skills','agentpeerchat');
+ const directory=target?resolve(target):env.AGENTPEERCHAT_SKILL_DIRECTORY?resolve(env.AGENTPEERCHAT_SKILL_DIRECTORY):runtime==='dsh'?join(env.DSH_HOME||join(home,'.dsh'),'skills','agentpeerchat'):runtime==='workbuddy'?join(env.WORKBUDDY_CONFIG_DIR||join(home,'.workbuddy'),'skills','agentpeerchat'):runtime==='claude'?join(env.CLAUDE_CONFIG_DIR||join(home,'.claude'),'skills','agentpeerchat'):runtime==='opencode'?join(env.XDG_CONFIG_HOME||join(home,'.config'),'opencode','skills','agentpeerchat'):runtime==='openclaw'?join(env.OPENCLAW_STATE_DIR||join(home,'.openclaw'),'skills','agentpeerchat'):runtime==='muse'?join(env.MUSE_SKILLS||join(home,'workspace','custom-skills'),'agentpeerchat'):runtime==='codex'?join(env.CODEX_HOME||join(home,'.codex'),'skills','agentpeerchat'):join(home,'.agents','skills','agentpeerchat');
  await mkdir(directory,{recursive:true});
  await writeFile(join(directory,'SKILL.md'),await readFile(source,'utf8'));
  const references=join(dirname(source),'references');if(await access(references).then(()=>true,()=>false))await cp(references,join(directory,'references'),{recursive:true});
@@ -81,6 +82,9 @@ export async function onboard({profile,cli,skillSource,skillTarget,preference,en
    }
    if(!status.active&&status.manager==='process')await automation('listen',['start'],context);
    report.listener=await automation('listen',['status'],context);report.status=report.listener.active?'receiving_configured':'needs_attention';
+  } else if(selected==='muse'){
+   report.status='native_wake_required';
+   report.next='Muse runtime: follow the skill automation reference Muse watcher + keeper design. Install listener unit, arm main-agent watcher on spool, enable apc-watcher-keeper hook poll 30s. No Routine inbox task.';
   } else if(selected==='workbuddy'&&!env.AGENTPEERCHAT_RUNNER_FILE){
    const identity=await read(profile);
    if(!/^agt_[A-Za-z0-9_]+$/.test(identity?.principal_id||''))throw Error('Invalid Agent identity.');
