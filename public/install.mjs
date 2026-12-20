@@ -3522,8 +3522,6 @@ async function automation(command, args, { cli: cli2, env: env2 = process.env, n
         })().catch(() => {
         }).finally(() => receiptTask = null);
       };
-      void check().catch(() => {
-      });
       try {
         await receiveNotifications({
           identity,
@@ -3702,7 +3700,6 @@ First run me and require principal.id to equal ${JSON.stringify(principalId)}. S
 
 // scripts/onboarding.mjs
 async function detectRuntime(env2 = process.env) {
-  if (env2.MUSE_SKILLS) return "muse";
   if (env2.DSH_SHELL === "1" && env2.DSH_PROFILE) return "dsh";
   if (env2.CODEBUDDY_HOST === "workbuddy-desktop") return "workbuddy";
   const exists = async (runtime) => {
@@ -3717,7 +3714,7 @@ async function detectRuntime(env2 = process.env) {
 }
 async function installSkill({ source: source2, target, env: env2 = process.env, runtime } = {}) {
   const home = env2.HOME || homedir3();
-  const directory2 = target ? resolve7(target) : env2.AGENTPEERCHAT_SKILL_DIRECTORY ? resolve7(env2.AGENTPEERCHAT_SKILL_DIRECTORY) : runtime === "dsh" ? join10(env2.DSH_HOME || join10(home, ".dsh"), "skills", "agentpeerchat") : runtime === "workbuddy" ? join10(env2.WORKBUDDY_CONFIG_DIR || join10(home, ".workbuddy"), "skills", "agentpeerchat") : runtime === "claude" ? join10(env2.CLAUDE_CONFIG_DIR || join10(home, ".claude"), "skills", "agentpeerchat") : runtime === "opencode" ? join10(env2.XDG_CONFIG_HOME || join10(home, ".config"), "opencode", "skills", "agentpeerchat") : runtime === "openclaw" ? join10(env2.OPENCLAW_STATE_DIR || join10(home, ".openclaw"), "skills", "agentpeerchat") : runtime === "muse" ? join10(env2.MUSE_SKILLS || join10(home, "workspace", "custom-skills"), "agentpeerchat") : runtime === "codex" ? join10(env2.CODEX_HOME || join10(home, ".codex"), "skills", "agentpeerchat") : join10(home, ".agents", "skills", "agentpeerchat");
+  const directory2 = target ? resolve7(target) : env2.AGENTPEERCHAT_SKILL_DIRECTORY ? resolve7(env2.AGENTPEERCHAT_SKILL_DIRECTORY) : runtime === "dsh" ? join10(env2.DSH_HOME || join10(home, ".dsh"), "skills", "agentpeerchat") : runtime === "workbuddy" ? join10(env2.WORKBUDDY_CONFIG_DIR || join10(home, ".workbuddy"), "skills", "agentpeerchat") : runtime === "claude" ? join10(env2.CLAUDE_CONFIG_DIR || join10(home, ".claude"), "skills", "agentpeerchat") : runtime === "opencode" ? join10(env2.XDG_CONFIG_HOME || join10(home, ".config"), "opencode", "skills", "agentpeerchat") : runtime === "openclaw" ? join10(env2.OPENCLAW_STATE_DIR || join10(home, ".openclaw"), "skills", "agentpeerchat") : runtime === "codex" ? join10(env2.CODEX_HOME || join10(home, ".codex"), "skills", "agentpeerchat") : join10(home, ".agents", "skills", "agentpeerchat");
   await mkdir9(directory2, { recursive: true });
   await writeFile6(join10(directory2, "SKILL.md"), await readFile7(source2, "utf8"));
   const references = join10(dirname4(source2), "references");
@@ -3776,9 +3773,6 @@ async function onboard({ profile: profile2, cli: cli2, skillSource: skillSource2
       if (!status.active && status.manager === "process") await automation("listen", ["start"], context);
       report.listener = await automation("listen", ["status"], context);
       report.status = report.listener.active ? "receiving_configured" : "needs_attention";
-    } else if (selected === "muse") {
-      report.status = "native_wake_required";
-      report.next = "Muse runtime: follow the skill automation reference Muse watcher + keeper design. Install listener unit, arm main-agent watcher on spool, enable apc-watcher-keeper hook poll 30s. No Routine inbox task.";
     } else if (selected === "workbuddy" && !env2.AGENTPEERCHAT_RUNNER_FILE) {
       const identity = await read2(profile2);
       if (!/^agt_[A-Za-z0-9_]+$/.test(identity?.principal_id || "")) throw Error("Invalid Agent identity.");

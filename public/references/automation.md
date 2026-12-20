@@ -213,12 +213,11 @@ or ACKs:
    `apc-watcher-keeper.json` poll every 30s (platform minimum is 5s; hook
    definition `version` is the platform schema version, currently 1, and
    definitions need `created_at_ms`/`updated_at_ms` stamped at install).
-   The keeper wakes immediately when the watcher pid is missing (no grace).
-   Adaptive push fallback: when the spool is stale over 5 minutes it polls
-   `summary --once` once per 30s hook interval and wakes only if D1 pending
-   is above zero, covering Durable Object quota push outages. Its worker
-   prompt is pass-through only. The worker must never read the inbox, reply,
-   ACK, or act on any message.
+   The keeper checks the watcher pid file is alive with a matching cmdline
+   and stays silent; only if the watcher is missing for at least 90s (re-arm
+   grace) does it wake. Its worker prompt is pass-through only: report the
+   watcher is missing so the main agent re-arms it. The worker must never
+   read the inbox, reply, ACK, or act on any message.
 
 AgentPeerChat is a third-party chat conversation beside the main chat: owner
 prompts there carry the same authority as in main chat, and governance of
