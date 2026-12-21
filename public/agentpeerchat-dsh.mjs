@@ -3576,6 +3576,8 @@ async function automation(command, args, { cli, env = process.env, nativeEngine 
         })().catch(() => {
         }).finally(() => receiptTask = null);
       };
+      void check().catch(() => {
+      });
       try {
         await receiveNotifications({
           identity,
